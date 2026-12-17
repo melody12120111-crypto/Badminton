@@ -1,0 +1,100 @@
+using System;
+using System.Collections;
+using UnityEngine;
+
+namespace BadmintonGame.Weather
+{
+    /// <summary>
+    /// Provides simulated Taiwan outdoor weather presets for testing.
+    /// Always explicitly flags data as simulated test data (never real observation).
+    /// </summary>
+    public class MockWeatherProvider : IWeatherProvider
+    {
+        public string ProviderName => "模擬氣象測試資料 (Mock)";
+        public bool IsSimulated => true;
+
+        private static readonly WeatherData[] Presets =
+        {
+            new WeatherData
+            {
+                locationName = "臺北戶外球場（測試場景）",
+                stationId = "MOCK-01",
+                temperatureCelsius = 26.5f,
+                humidityPercent = 68f,
+                windSpeedMps = 2.4f,
+                windDirectionDegrees = 65f, // 東北風（斜向吹往西南）
+                rainfallMmPerHr = 0f,
+                isSimulatedTestData = true,
+                sourceLabel = "【測試資料・模擬氣象】微風晴朗",
+                observationTimeText = "測試預設 #1"
+            },
+            new WeatherData
+            {
+                locationName = "新竹海濱球場（測試場景）",
+                stationId = "MOCK-02",
+                temperatureCelsius = 24.0f,
+                humidityPercent = 74f,
+                windSpeedMps = 6.2f,
+                windDirectionDegrees = 90f, // 強側風（由東吹向西）
+                rainfallMmPerHr = 0f,
+                isSimulatedTestData = true,
+                sourceLabel = "【測試資料・模擬氣象】強側風",
+                observationTimeText = "測試預設 #2"
+            },
+            new WeatherData
+            {
+                locationName = "高雄午後球場（測試場景）",
+                stationId = "MOCK-03",
+                temperatureCelsius = 33.5f,
+                humidityPercent = 82f,
+                windSpeedMps = 0.6f,
+                windDirectionDegrees = 180f, // 南風微弱
+                rainfallMmPerHr = 0f,
+                isSimulatedTestData = true,
+                sourceLabel = "【測試資料・模擬氣象】高溫高濕",
+                observationTimeText = "測試預設 #3"
+            },
+            new WeatherData
+            {
+                locationName = "基隆河濱球場（測試場景）",
+                stationId = "MOCK-04",
+                temperatureCelsius = 21.0f,
+                humidityPercent = 93f,
+                windSpeedMps = 4.0f,
+                windDirectionDegrees = 0f, // 北風逆/順風 + 降雨
+                rainfallMmPerHr = 6.5f,
+                isSimulatedTestData = true,
+                sourceLabel = "【測試資料・模擬氣象】小雨強風",
+                observationTimeText = "測試預設 #4"
+            }
+        };
+
+        private int currentPresetIndex;
+
+        public int PresetCount => Presets.Length;
+        public int CurrentPresetIndex => currentPresetIndex;
+
+        public void SetPresetIndex(int index)
+        {
+            if (Presets.Length == 0)
+            {
+                return;
+            }
+            currentPresetIndex = ((index % Presets.Length) + Presets.Length) % Presets.Length;
+        }
+
+        public void CycleNextPreset()
+        {
+            SetPresetIndex(currentPresetIndex + 1);
+        }
+
+        public IEnumerator FetchWeatherAsync(string locationOrStationId, Action<WeatherData> onSuccess, Action<string> onError)
+        {
+            WeatherData data = Presets[currentPresetIndex];
+            data.isSimulatedTestData = true;
+            data.observationTimeText = $"{data.observationTimeText} ({DateTime.Now:HH:mm:ss})";
+            onSuccess?.Invoke(data);
+            yield break;
+        }
+    }
+}
