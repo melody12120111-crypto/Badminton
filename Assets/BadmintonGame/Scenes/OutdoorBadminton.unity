@@ -3713,13 +3713,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d39a1a6012937484b8b2369f530797fa, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BadmintonGame.Weather.WeatherManager
-  sourceMode: 0
-  cwaStationId: 466920
+  sourceMode: 2
+  cwaStationId: 467410
   autoRefreshIntervalSeconds: 120
   allowF1MockCycle: 1
   shuttlecockPhysics: {fileID: 1729682811}
   courtForwardAzimuthDegrees: 0
-  windEffectScale: 0.55
+  windEffectScale: 0.45
   windDirectionIndicator: {fileID: 1343054536}
 --- !u!4 &1731143712
 Transform:

@@ -9,29 +9,43 @@ namespace BadmintonGame.Weather
     public enum WeatherSourceMode
     {
         SimulatedMockOnly = 0,
-        CwaApiWithMockFallback = 1
+        CwaApiWithMockFallback = 1,
+        TainanHistoricalJson = 2
     }
 
     /// <summary>
-    /// Independent weather module managing simulated or real CWA weather data,
-    /// feeding physical parameters into ShuttlecockPhysics and updating the 3D wind arrow.
+    /// Independent weather module supporting offline Tainan Station (467410) historical JSON files
+    /// (default, F1 toggles SunnyBreezy <-> OvercastDrizzle without interrupting the match),
+    /// as well as preserved Mock and live CWA API modes.
+    /// Feeds aerodynamic parameters into ShuttlecockPhysics and drives HDRP atmosphere visuals.
     /// </summary>
     public class WeatherManager : MonoBehaviour
     {
         [Header("Data Source Configuration")]
-        [SerializeField] private WeatherSourceMode sourceMode = WeatherSourceMode.SimulatedMockOnly;
-        [SerializeField] private string cwaStationId = "466920";
+        [SerializeField] private WeatherSourceMode sourceMode = WeatherSourceMode.TainanHistoricalJson;
+        [SerializeField] private WeatherMode initialWeatherMode = WeatherMode.SunnyBreezy;
+        [SerializeField] private string cwaStationId = "467410";
         [SerializeField] private float autoRefreshIntervalSeconds = 120f;
         [SerializeField] private bool allowF1MockCycle = true;
+
+        [Header("Offline Historical JSON Assets (Optional Build Fallbacks)")]
+        [SerializeField] private TextAsset tainanSunnyJsonAsset = null;
+        [SerializeField] private TextAsset tainanDrizzleJsonAsset = null;
 
         [Header("Court & Physics Integration")]
         [SerializeField] private ShuttlecockPhysics shuttlecockPhysics;
         [Tooltip("Compass bearing (deg) of the court's +Z axis (0 = +Z faces North).")]
         [SerializeField] private float courtForwardAzimuthDegrees = 0f;
-        [Tooltip("Scales meteorological wind speed to balanced gameplay wind drift.")]
-        [SerializeField] private float windEffectScale = 0.55f;
+        [Tooltip("Scales real meteorological wind speed to balanced, playable shuttlecock drift.")]
+        [Range(0.10f, 1.0f)]
+        [SerializeField] private float windEffectScale = 0.45f;
+        [Tooltip("Caps effective gameplay wind speed so rallies remain playable even on breezy days.")]
+        [Range(0.5f, 4.5f)]
+        [SerializeField] private float maxPlayableWindMps = 2.4f;
         [SerializeField] private Transform windDirectionIndicator;
+        [SerializeField] private WeatherVisualController weatherVisualController;
 
+        private readonly TainanHistoricalWeatherProvider tainanHistoricalProvider = new TainanHistoricalWeatherProvider();
         private readonly MockWeatherProvider mockProvider = new MockWeatherProvider();
         private readonly CwaWeatherProvider cwaProvider = new CwaWeatherProvider();
 
@@ -39,6 +53,8 @@ namespace BadmintonGame.Weather
         private string lastStatusNote = "";
         private float refreshTimer;
 
+        public WeatherSourceMode SourceMode => sourceMode;
+        public WeatherMode CurrentWeatherMode => currentWeather.weatherMode;
         public WeatherData CurrentWeather => currentWeather;
         public string LastStatusNote => lastStatusNote;
         public int CurrentMockPresetIndex => mockProvider.CurrentPresetIndex;
@@ -49,6 +65,21 @@ namespace BadmintonGame.Weather
         {
             shuttlecockPhysics = shuttle;
             windDirectionIndicator = windArrow;
+        }
+
+        private void Awake()
+        {
+            tainanHistoricalProvider.SetFallbackAssets(tainanSunnyJsonAsset, tainanDrizzleJsonAsset);
+            tainanHistoricalProvider.SetMode(initialWeatherMode);
+
+            if (weatherVisualController == null)
+            {
+                weatherVisualController = GetComponent<WeatherVisualController>();
+                if (weatherVisualController == null)
+                {
+                    weatherVisualController = gameObject.AddComponent<WeatherVisualController>();
+                }
+            }
         }
 
         private void Start()
@@ -64,10 +95,11 @@ namespace BadmintonGame.Weather
         {
             if (allowF1MockCycle && Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame)
             {
-                CycleMockWeatherPreset();
+                ToggleOrCycleWeather();
             }
 
-            if (autoRefreshIntervalSeconds > 5f)
+            // Offline historical JSON does not need live auto-refresh
+            if (sourceMode != WeatherSourceMode.TainanHistoricalJson && autoRefreshIntervalSeconds > 5f)
             {
                 refreshTimer += Time.deltaTime;
                 if (refreshTimer >= autoRefreshIntervalSeconds)
@@ -84,8 +116,41 @@ namespace BadmintonGame.Weather
             ApplyWeatherToPhysicsAndVisuals();
         }
 
+        /// <summary>
+        /// Toggles SunnyBreezy <-> OvercastDrizzle in Tainan Historical JSON mode (without resetting match state),
+        /// or cycles mock presets if in Mock mode.
+        /// </summary>
+        public void ToggleOrCycleWeather()
+        {
+            if (sourceMode == WeatherSourceMode.TainanHistoricalJson)
+            {
+                tainanHistoricalProvider.ToggleMode();
+                RefreshWeatherNow();
+            }
+            else
+            {
+                CycleMockWeatherPreset();
+            }
+        }
+
+        /// <summary>
+        /// Switches directly between SunnyBreezy and OvercastDrizzle offline JSON records without resetting the match.
+        /// </summary>
+        public void SetTainanWeatherMode(WeatherMode mode)
+        {
+            sourceMode = WeatherSourceMode.TainanHistoricalJson;
+            tainanHistoricalProvider.SetMode(mode);
+            RefreshWeatherNow();
+        }
+
         public void CycleMockWeatherPreset()
         {
+            if (sourceMode == WeatherSourceMode.TainanHistoricalJson)
+            {
+                ToggleOrCycleWeather();
+                return;
+            }
+
             sourceMode = WeatherSourceMode.SimulatedMockOnly;
             mockProvider.CycleNextPreset();
             RefreshWeatherNow();
@@ -100,6 +165,17 @@ namespace BadmintonGame.Weather
 
         public void RefreshWeatherNow()
         {
+            if (sourceMode == WeatherSourceMode.TainanHistoricalJson)
+            {
+                // Synchronous, 100% offline load for instant lag-free F1 toggling during rallies
+                currentWeather = tainanHistoricalProvider.LoadModeSynchronously(tainanHistoricalProvider.CurrentMode);
+                lastStatusNote = currentWeather.hasOfficialMeasurements
+                    ? "臺南氣象站 (467410) 官方歷史觀測資料（離線 JSON）"
+                    : "尚未匯入官方歷史資料（請填入 CWA API 授權碼或匯入 CODiS CSV）";
+                ApplyWeatherToPhysicsAndVisuals();
+                return;
+            }
+
             StopAllCoroutines();
             StartCoroutine(FetchWeatherRoutine());
         }
@@ -152,7 +228,10 @@ namespace BadmintonGame.Weather
 
         private void ApplyWeatherToPhysicsAndVisuals()
         {
-            ShuttlecockEnvironmentParams env = currentWeather.ToShuttlecockEnvironmentParams(courtForwardAzimuthDegrees, windEffectScale);
+            ShuttlecockEnvironmentParams env = currentWeather.ToShuttlecockEnvironmentParams(
+                courtForwardAzimuthDegrees,
+                windEffectScale,
+                maxPlayableWindMps);
 
             if (shuttlecockPhysics != null)
             {
@@ -171,6 +250,11 @@ namespace BadmintonGame.Weather
                 {
                     windDirectionIndicator.gameObject.SetActive(false);
                 }
+            }
+
+            if (weatherVisualController != null)
+            {
+                weatherVisualController.ApplyWeather(currentWeather, env);
             }
 
             OnWeatherUpdated?.Invoke(currentWeather);

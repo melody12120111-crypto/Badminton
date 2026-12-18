@@ -17,6 +17,19 @@ namespace BadmintonGame.Weather
         {
             new WeatherData
             {
+                locationName = "標準戶外球場（無風基準）",
+                stationId = "MOCK-00",
+                temperatureCelsius = 25.0f,
+                humidityPercent = 60f,
+                windSpeedMps = 0.0f,
+                windDirectionDegrees = 0f,
+                rainfallMmPerHr = 0f,
+                isSimulatedTestData = true,
+                sourceLabel = "【測試資料・模擬氣象】無風晴朗（基本對打）",
+                observationTimeText = "測試預設 #0"
+            },
+            new WeatherData
+            {
                 locationName = "臺北戶外球場（測試場景）",
                 stationId = "MOCK-01",
                 temperatureCelsius = 26.5f,
@@ -92,6 +105,10 @@ namespace BadmintonGame.Weather
         {
             WeatherData data = Presets[currentPresetIndex];
             data.isSimulatedTestData = true;
+            data.hasOfficialMeasurements = false;
+            data.weatherMode = data.rainfallMmPerHr > 0.05f ? WeatherMode.OvercastDrizzle : WeatherMode.SunnyBreezy;
+            data.weatherModeLabel = data.weatherMode == WeatherMode.OvercastDrizzle ? "陰天毛毛雨（模擬）" : "晴天微風（模擬）";
+            data.observationDateText = "模擬測試";
             data.observationTimeText = $"{data.observationTimeText} ({DateTime.Now:HH:mm:ss})";
             onSuccess?.Invoke(data);
             yield break;

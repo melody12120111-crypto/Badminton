@@ -28,15 +28,24 @@ namespace BadmintonGame.Core
         private CourtSide lastHitter;
         private bool isCurrentShotServe;
         private bool serveFromRightBox;
+        private bool pointResolvedThisRally;
+        private LandingIndicatorVisual landingIndicatorVisual;
 
         public MatchPhase CurrentPhase { get; private set; } = MatchPhase.ReadyToStart;
         public CourtSide LastHitter => lastHitter;
         public ScoreManager Score => scoreManager;
         public ShuttlecockPhysics Shuttlecock => shuttlecock;
+        public int CurrentRallyHitCount { get; private set; }
+        public float LastShotTime { get; private set; }
+        public bool IsCurrentShotServe => isCurrentShotServe;
+        public bool ServeFromRightBox => serveFromRightBox;
+        public Transform PlayerTransform => playerTransform;
+        public Transform AITransform => aiTransform;
 
         public event Action<MatchPhase> OnPhaseChanged;
         public event Action<CourtSide, string, Vector3> OnPointScored;
         public event Action<CourtSide> OnMatchEnded;
+        public event Action<CourtSide, ShotType, Vector3, Vector3> OnShotExecuted;
 
         public void ConfigureReferences(
             ShuttlecockPhysics shuttle,
@@ -79,6 +88,15 @@ namespace BadmintonGame.Core
                 shuttlecock.OnLanded += HandleShuttleLanded;
             }
 
+            if (landingIndicator != null)
+            {
+                landingIndicatorVisual = landingIndicator.GetComponent<LandingIndicatorVisual>();
+                if (landingIndicatorVisual == null)
+                {
+                    landingIndicatorVisual = landingIndicator.gameObject.AddComponent<LandingIndicatorVisual>();
+                }
+            }
+
             PrepareMatchIdle();
         }
 
@@ -94,6 +112,12 @@ namespace BadmintonGame.Core
                 StopCoroutine(pointTransitionRoutine);
                 pointTransitionRoutine = null;
             }
+
+            CurrentRallyHitCount = 0;
+            isCurrentShotServe = false;
+            pointResolvedThisRally = false;
+            lastHitter = CourtSide.Player;
+            LastShotTime = Time.time;
 
             scoreManager.ResetMatch(CourtSide.Player);
             PositionPlayersForServe();
@@ -120,6 +144,10 @@ namespace BadmintonGame.Core
 
         private void BeginServePhase()
         {
+            CurrentRallyHitCount = 0;
+            isCurrentShotServe = false;
+            pointResolvedThisRally = false;
+            LastShotTime = Time.time;
             PositionPlayersForServe();
             HoldShuttleForServer();
             SetPhase(MatchPhase.Serving);
@@ -190,23 +218,29 @@ namespace BadmintonGame.Core
             {
                 isCurrentShotServe = true;
                 serveFromRightBox = scoreManager.IsServerOnRightBox;
+                CurrentRallyHitCount = 1;
                 SetPhase(MatchPhase.Rally);
             }
             else
             {
                 isCurrentShotServe = false;
+                CurrentRallyHitCount++;
             }
 
             lastHitter = hitter;
-            shuttlecock.Launch(hitStartPosition, launchVelocity);
+            LastShotTime = Time.time;
+            shuttlecock.Launch(hitStartPosition, launchVelocity, shotType == ShotType.Smash);
+            OnShotExecuted?.Invoke(hitter, shotType, hitStartPosition, launchVelocity);
         }
 
         private void HandleShuttleLanded(Vector3 landingPos)
         {
-            if (CurrentPhase != MatchPhase.Rally)
+            if (CurrentPhase != MatchPhase.Rally || pointResolvedThisRally)
             {
                 return;
             }
+
+            pointResolvedThisRally = true;
 
             CourtSide landingSide = CourtDimensions.GetSideOfPoint(landingPos);
             CourtSide opponent = lastHitter == CourtSide.Player ? CourtSide.AI : CourtSide.Player;
@@ -292,8 +326,22 @@ namespace BadmintonGame.Core
 
             if (show)
             {
-                Vector3 predicted = shuttlecock.PredictLandingPosition(3.5f, 0.03f);
-                landingIndicator.position = new Vector3(predicted.x, 0.015f, predicted.z);
+                if (shuttlecock.PredictLandingDetails(out Vector3 predicted, out float timeToLand, out _, out _))
+                {
+                    bool landingOnPlayerSide = CourtDimensions.GetSideOfPoint(predicted) == CourtSide.Player;
+                    bool isInBounds = isCurrentShotServe
+                        ? CourtDimensions.IsInServiceBox(predicted, lastHitter, serveFromRightBox, singlesOnly: true)
+                        : CourtDimensions.IsPointInCourt(predicted, singlesOnly: true);
+
+                    if (landingIndicatorVisual != null)
+                    {
+                        landingIndicatorVisual.UpdateIndicator(predicted, timeToLand, landingOnPlayerSide, isInBounds);
+                    }
+                    else
+                    {
+                        landingIndicator.position = new Vector3(predicted.x, 0.018f, predicted.z);
+                    }
+                }
             }
         }
 

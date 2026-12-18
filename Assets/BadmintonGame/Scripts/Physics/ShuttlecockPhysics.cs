@@ -1,32 +1,67 @@
 using System;
 using UnityEngine;
+using UnityEngine.Rendering;
 using BadmintonGame.Environment;
 
 namespace BadmintonGame.Physics
 {
     /// <summary>
     /// Aerodynamic badminton shuttlecock physics with quadratic air drag, gravity,
-    /// swept net/floor collision detection, and weather wind/air-density input hook.
+    /// swept net/floor collision detection, weather wind/air-density input hook,
+    /// accurate trajectory solving/prediction, clear flight trail, and ground shadow cue.
     /// Visual model is decoupled under VisualRoot for easy 3D-scanned model replacement (Phase 3).
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     [RequireComponent(typeof(SphereCollider))]
     public class ShuttlecockPhysics : MonoBehaviour
     {
+        private const float SimSubStepDt = 0.01f;
+
         [Header("Visual Separation (Phase 3 Ready)")]
         [Tooltip("Child transform holding the shuttlecock visual mesh. Rotated nose-first along velocity.")]
         [SerializeField] private Transform visualRoot;
         [Tooltip("Temporary primitive shuttlecock visual. Disable when replacing with 3D-scanned model.")]
         [SerializeField] private GameObject placeholderVisual;
         [SerializeField] private Vector3 visualLocalEulerOffset = Vector3.zero;
+        [Tooltip("Subtle scale boost applied ONLY to the temporary placeholder visual for better visibility in 3D.")]
+        [Range(1.0f, 1.8f)]
+        [SerializeField] private float placeholderVisualScale = 1.45f;
+
+        [Header("Gameplay Pacing & Feel (Inspector Tunable)")]
+        [Tooltip("Overall shuttle flight speed multiplier. 1.0 = beginner-friendly pace; lower = slower with more reaction time.")]
+        [Range(0.45f, 1.50f)]
+        [SerializeField] private float shuttleSpeedMultiplier = 1.0f;
+        [Tooltip("Global shot power multiplier affecting launch speed and pace for both Player and AI.")]
+        [Range(0.55f, 1.50f)]
+        [SerializeField] private float shotPowerMultiplier = 1.0f;
+        [Tooltip("Effective gravity scale for natural hang time and beginner-readable arcs.")]
+        [Range(0.35f, 1.25f)]
+        [SerializeField] private float gravityScale = 0.60f;
+        [Tooltip("Multiplier on minimum net clearance / trajectory height.")]
+        [Range(0.75f, 1.45f)]
+        [SerializeField] private float arcHeightScale = 1.0f;
 
         [Header("Shuttlecock Physical Properties")]
         [SerializeField] private float shuttleMassKg = 0.005f;
-        [SerializeField] private float dragCoefficient = 0.62f;
+        [SerializeField] private float dragCoefficient = 0.36f;
         [SerializeField] private float crossSectionAreaM2 = 0.0034f;
         [SerializeField] private float corkRadius = 0.025f;
-        [SerializeField] private float netBounceDamping = 0.20f;
-        [SerializeField] private float netTapeTrickleThreshold = 0.04f;
+        [SerializeField] private float netBounceDamping = 0.22f;
+        [SerializeField] private float netTapeTrickleThreshold = 0.045f;
+
+        [Header("Flight Trail & Depth Visuals")]
+        [SerializeField] private bool enhanceFlightTrail = true;
+        [Range(0.15f, 0.85f)]
+        [SerializeField] private float trailDuration = 0.44f;
+        [Range(0.02f, 0.14f)]
+        [SerializeField] private float trailStartWidth = 0.068f;
+        [Range(0.001f, 0.03f)]
+        [SerializeField] private float trailEndWidth = 0.004f;
+        [SerializeField] private float trailMinVertexDistance = 0.035f;
+        [SerializeField] private Color normalTrailHeadColor = new Color(1.0f, 0.97f, 0.82f, 0.85f);
+        [SerializeField] private Color smashTrailHeadColor = new Color(1.0f, 0.56f, 0.20f, 0.92f);
+        [SerializeField] private Color trailTailColor = new Color(0.65f, 0.92f, 1.0f, 0.0f);
+        [SerializeField] private bool showGroundShadow = true;
 
         [Header("Environment Parameters (Phase 2 Weather Hook)")]
         [SerializeField] private ShuttlecockEnvironmentParams environmentParams = new ShuttlecockEnvironmentParams
@@ -40,15 +75,50 @@ namespace BadmintonGame.Physics
         private Rigidbody rb;
         private SphereCollider corkCollider;
         private TrailRenderer flightTrail;
+        private Material runtimeTrailMaterial;
+        private Transform groundShadowTransform;
+        private Material runtimeShadowMaterial;
+        private Vector3 currentVelocity;
         private Vector3 previousFixedPos;
         private bool hasCrossedNetThisShot;
 
         public bool IsInFlight { get; private set; }
         public bool IsHeldForServe { get; private set; }
         public bool HitNetThisShot { get; private set; }
-        public Vector3 CurrentVelocity => rb != null ? rb.linearVelocity : Vector3.zero;
+        public bool HasCrossedNetThisShot => hasCrossedNetThisShot;
+        public Vector3 CurrentVelocity => IsInFlight ? currentVelocity : Vector3.zero;
         public ShuttlecockEnvironmentParams EnvironmentParams => environmentParams;
         public Transform VisualRoot => visualRoot;
+
+        public float ShuttleSpeedMultiplier
+        {
+            get => shuttleSpeedMultiplier;
+            set => shuttleSpeedMultiplier = Mathf.Clamp(value, 0.45f, 1.50f);
+        }
+
+        public float ShotPowerMultiplier
+        {
+            get => shotPowerMultiplier;
+            set => shotPowerMultiplier = Mathf.Clamp(value, 0.55f, 1.50f);
+        }
+
+        public float GravityScale
+        {
+            get => gravityScale;
+            set => gravityScale = Mathf.Clamp(value, 0.35f, 1.25f);
+        }
+
+        public float DragCoefficient
+        {
+            get => dragCoefficient;
+            set => dragCoefficient = Mathf.Max(0.05f, value);
+        }
+
+        public float ArcHeightScale
+        {
+            get => arcHeightScale;
+            set => arcHeightScale = Mathf.Clamp(value, 0.75f, 1.45f);
+        }
 
         public event Action<Vector3> OnLanded;
         public event Action<Vector3> OnNetHit;
@@ -61,13 +131,42 @@ namespace BadmintonGame.Physics
 
             rb.mass = shuttleMassKg;
             rb.useGravity = false; // Handled manually with aerodynamic drag & weather params
+            rb.isKinematic = true; // Prevent PhysX from integrating velocity a second time on top of FixedUpdate
             rb.linearDamping = 0f;
             rb.angularDamping = 0f;
-            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
 
             corkCollider.radius = corkRadius;
             corkCollider.isTrigger = true; // Floor & net handled by swept checks for exact high-speed accuracy
+
+            ApplyPlaceholderVisualScale();
+            ConfigureFlightTrailVisual(isSmash: false);
+            if (showGroundShadow)
+            {
+                EnsureGroundShadow();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (runtimeTrailMaterial != null)
+            {
+                Destroy(runtimeTrailMaterial);
+            }
+            if (runtimeShadowMaterial != null)
+            {
+                Destroy(runtimeShadowMaterial);
+            }
+            if (groundShadowTransform != null)
+            {
+                Destroy(groundShadowTransform.gameObject);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            UpdateGroundShadow();
         }
 
         public void ConfigureVisualReferences(Transform root, GameObject placeholder)
@@ -113,13 +212,19 @@ namespace BadmintonGame.Physics
             IsHeldForServe = true;
             HitNetThisShot = false;
             hasCrossedNetThisShot = false;
+            currentVelocity = Vector3.zero;
 
-            if (!rb.isKinematic)
+            if (rb != null)
             {
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                    rb.isKinematic = true;
+                }
+                rb.position = worldPos;
             }
-            rb.isKinematic = true;
+
             transform.position = worldPos;
             previousFixedPos = worldPos;
 
@@ -134,18 +239,32 @@ namespace BadmintonGame.Physics
 
         public void Launch(Vector3 startPos, Vector3 initialVelocity)
         {
+            Launch(startPos, initialVelocity, isSmash: false);
+        }
+
+        public void Launch(Vector3 startPos, Vector3 initialVelocity, bool isSmash)
+        {
             IsInFlight = true;
             IsHeldForServe = false;
             HitNetThisShot = false;
             hasCrossedNetThisShot = false;
+            currentVelocity = initialVelocity;
 
-            rb.isKinematic = false;
+            if (rb != null)
+            {
+                // Keep kinematic so Unity PhysX does not double-integrate velocity after FixedUpdate
+                rb.isKinematic = true;
+                rb.position = startPos;
+            }
             transform.position = startPos;
             previousFixedPos = startPos;
-            rb.linearVelocity = initialVelocity;
 
             if (flightTrail != null)
             {
+                if (enhanceFlightTrail)
+                {
+                    ConfigureFlightTrailVisual(isSmash);
+                }
                 flightTrail.Clear();
                 flightTrail.emitting = true;
             }
@@ -155,19 +274,23 @@ namespace BadmintonGame.Physics
 
         public void LaunchFromCurrentPosition(Vector3 initialVelocity)
         {
-            Launch(transform.position, initialVelocity);
+            Launch(transform.position, initialVelocity, isSmash: false);
         }
 
         public void StopShuttle()
         {
             IsInFlight = false;
             IsHeldForServe = false;
-            if (!rb.isKinematic)
+            currentVelocity = Vector3.zero;
+            if (rb != null)
             {
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
+                if (!rb.isKinematic)
+                {
+                    rb.linearVelocity = Vector3.zero;
+                    rb.angularVelocity = Vector3.zero;
+                    rb.isKinematic = true;
+                }
             }
-            rb.isKinematic = true;
             if (flightTrail != null)
             {
                 flightTrail.emitting = false;
@@ -176,46 +299,57 @@ namespace BadmintonGame.Physics
 
         private void FixedUpdate()
         {
-            if (!IsInFlight || IsHeldForServe)
+            if (!IsInFlight || IsHeldForServe || rb == null)
             {
                 return;
             }
 
             float dt = Time.fixedDeltaTime;
-            Vector3 pos = rb.position;
-            Vector3 vel = rb.linearVelocity;
+            Vector3 pos = previousFixedPos;
+            Vector3 vel = currentVelocity;
 
-            // Sub-step integration (2 substeps) for cleaner quadratic drag at high smash speeds
-            int subSteps = 2;
+            int subSteps = Mathf.Max(2, Mathf.CeilToInt(dt / SimSubStepDt));
             float subDt = dt / subSteps;
+
             for (int i = 0; i < subSteps; i++)
             {
-                Vector3 accel = ComputeAcceleration(vel);
-                vel += accel * subDt;
-                pos += vel * subDt;
+                Vector3 stepPrev = pos;
+                StepAerodynamics(ref pos, ref vel, subDt, environmentParams.windVelocityWorld);
+
+                // Swept Net Check (crossing Z = 0 plane)
+                if (CheckSweptNetCollision(stepPrev, pos, ref pos, ref vel, out bool crossedNow))
+                {
+                    if (crossedNow)
+                    {
+                        hasCrossedNetThisShot = true;
+                    }
+                    HitNetThisShot = true;
+                    OnNetHit?.Invoke(pos);
+                }
+                else if (crossedNow)
+                {
+                    hasCrossedNetThisShot = true;
+                }
+
+                // Swept / Floor Landing Check (only when genuinely descending to floor height)
+                if (pos.y <= corkRadius && vel.y <= 0.1f)
+                {
+                    float frac = Mathf.Clamp01((stepPrev.y - corkRadius) / Mathf.Max(0.0001f, stepPrev.y - pos.y));
+                    Vector3 landPos = Vector3.Lerp(stepPrev, pos, frac);
+                    landPos.y = corkRadius;
+
+                    rb.position = landPos;
+                    transform.position = landPos;
+                    previousFixedPos = landPos;
+                    StopShuttle();
+                    OnLanded?.Invoke(new Vector3(landPos.x, 0f, landPos.z));
+                    return;
+                }
             }
 
-            // Swept Net Check (crossing Z = 0 plane)
-            if (CheckSweptNetCollision(previousFixedPos, pos, ref pos, ref vel))
-            {
-                HitNetThisShot = true;
-                OnNetHit?.Invoke(pos);
-            }
-
-            // Swept / Floor Landing Check
-            if (pos.y <= corkRadius && vel.y <= 0.1f)
-            {
-                pos.y = corkRadius;
-                rb.position = pos;
-                transform.position = pos;
-                StopShuttle();
-                OnLanded?.Invoke(new Vector3(pos.x, 0f, pos.z));
-                return;
-            }
-
-            rb.position = pos;
-            rb.linearVelocity = vel;
+            currentVelocity = vel;
             previousFixedPos = pos;
+            rb.MovePosition(pos);
 
             Vector3 airRelVel = vel - environmentParams.windVelocityWorld;
             if (airRelVel.sqrMagnitude > 0.04f)
@@ -224,11 +358,30 @@ namespace BadmintonGame.Physics
             }
         }
 
+        public float GetDragFactor()
+        {
+            float airDensity = environmentParams.airDensityKgPerM3 > 0.01f ? environmentParams.airDensityKgPerM3 : 1.225f;
+            float humidityMult = environmentParams.humidityDragMultiplier > 0.01f ? environmentParams.humidityDragMultiplier : 1f;
+            return (0.5f * airDensity * dragCoefficient * crossSectionAreaM2 * humidityMult) / Mathf.Max(0.001f, shuttleMassKg);
+        }
+
+        public float GetEffectiveGravityMagnitude()
+        {
+            float rainMult = environmentParams.rainGravityMultiplier > 0.01f ? environmentParams.rainGravityMultiplier : 1f;
+            return Mathf.Abs(UnityEngine.Physics.gravity.y) * gravityScale * rainMult;
+        }
+
         public Vector3 ComputeAcceleration(Vector3 velocity, bool includeWind = true)
         {
-            Vector3 gravity = UnityEngine.Physics.gravity * environmentParams.rainGravityMultiplier;
+            return ComputeAccelerationWithWind(velocity, includeWind ? environmentParams.windVelocityWorld : Vector3.zero);
+        }
 
-            Vector3 relativeVel = includeWind ? (velocity - environmentParams.windVelocityWorld) : velocity;
+        private Vector3 ComputeAccelerationWithWind(Vector3 velocity, Vector3 windVelocity)
+        {
+            float rainMult = environmentParams.rainGravityMultiplier > 0.01f ? environmentParams.rainGravityMultiplier : 1f;
+            Vector3 gravity = UnityEngine.Physics.gravity * (gravityScale * rainMult);
+
+            Vector3 relativeVel = velocity - windVelocity;
             float speed = relativeVel.magnitude;
             if (speed < 0.0001f)
             {
@@ -236,15 +389,27 @@ namespace BadmintonGame.Physics
             }
 
             // F_drag = -0.5 * rho * Cd * A * |v_rel| * v_rel
-            // a_drag = F_drag / m
-            float k = (0.5f * environmentParams.airDensityKgPerM3 * dragCoefficient * crossSectionAreaM2 * environmentParams.humidityDragMultiplier) / Mathf.Max(0.001f, shuttleMassKg);
+            float k = GetDragFactor();
             Vector3 dragAccel = -k * speed * relativeVel;
 
             return gravity + dragAccel;
         }
 
-        private bool CheckSweptNetCollision(Vector3 fromPos, Vector3 toPos, ref Vector3 correctedPos, ref Vector3 velocity)
+        private void StepAerodynamics(ref Vector3 pos, ref Vector3 vel, float dt, Vector3 windVelocity)
         {
+            Vector3 accel = ComputeAccelerationWithWind(vel, windVelocity);
+            vel += accel * dt;
+            pos += vel * dt;
+        }
+
+        private bool CheckSweptNetCollision(
+            Vector3 fromPos,
+            Vector3 toPos,
+            ref Vector3 correctedPos,
+            ref Vector3 velocity,
+            out bool crossedNetPlane)
+        {
+            crossedNetPlane = false;
             bool crossedPlane = (fromPos.z < 0f && toPos.z >= 0f) || (fromPos.z > 0f && toPos.z <= 0f);
             if (!crossedPlane)
             {
@@ -262,145 +427,612 @@ namespace BadmintonGame.Physics
 
             if (Mathf.Abs(hitPoint.x) > CourtDimensions.HalfDoublesWidth + corkRadius)
             {
+                crossedNetPlane = true;
                 return false;
             }
 
             float netTop = CourtDimensions.GetNetHeightAtX(hitPoint.x);
-            if (hitPoint.y >= CourtDimensions.NetBottomHeight - corkRadius && hitPoint.y <= netTop + corkRadius)
+            if (hitPoint.y <= netTop + corkRadius)
             {
                 // Slight net-tape clip forgiveness if shuttle is right at top edge with forward momentum
-                if (hitPoint.y >= netTop - netTapeTrickleThreshold && velocity.y > -1.5f)
+                if (hitPoint.y >= netTop - netTapeTrickleThreshold && velocity.y > -1.8f)
                 {
-                    velocity.x *= 0.65f;
-                    velocity.z *= 0.42f;
-                    velocity.y = Mathf.Max(velocity.y * 0.5f, 1.0f);
-                    correctedPos = hitPoint + new Vector3(0f, 0.03f, Mathf.Sign(velocity.z) * (corkRadius + 0.02f));
-                    hasCrossedNetThisShot = true;
+                    velocity.x *= 0.68f;
+                    velocity.z *= 0.45f;
+                    velocity.y = Mathf.Max(velocity.y * 0.5f, 1.05f);
+                    float forwardSign = fromPos.z < 0f ? 1f : -1f;
+                    correctedPos = hitPoint + new Vector3(0f, 0.035f, forwardSign * (corkRadius + 0.02f));
+                    crossedNetPlane = true;
                     return true;
                 }
 
-                // Bounce back from net mesh
+                // Block both net mesh hits and illegal under-net passes on the hitter's side
                 float pushSign = fromPos.z < 0f ? -1f : 1f;
-                correctedPos = new Vector3(hitPoint.x, hitPoint.y, pushSign * (corkRadius + 0.02f));
-                velocity = new Vector3(velocity.x * 0.35f, Mathf.Min(velocity.y * 0.2f, 0.5f), -velocity.z * netBounceDamping);
+                correctedPos = new Vector3(hitPoint.x, Mathf.Max(corkRadius + 0.01f, hitPoint.y), pushSign * (corkRadius + 0.02f));
+                velocity = new Vector3(velocity.x * 0.35f, Mathf.Min(velocity.y * 0.2f, 0.4f), -velocity.z * netBounceDamping);
+                crossedNetPlane = false;
                 return true;
             }
 
-            hasCrossedNetThisShot = true;
+            crossedNetPlane = true;
             return false;
         }
 
-        public bool HasCrossedNetThisShot => hasCrossedNetThisShot;
+        private void SimulateTrajectory(
+            Vector3 startPos,
+            Vector3 initialVelocity,
+            Vector3 windVelocity,
+            float maxTime,
+            float stepDt,
+            out Vector3 landingPos,
+            out float landingTime,
+            out float yAtNet,
+            out bool hitNet,
+            out bool crossedNet,
+            out Vector3 apexPos)
+        {
+            Vector3 simPos = startPos;
+            Vector3 simVel = initialVelocity;
+            yAtNet = -1f;
+            hitNet = false;
+            crossedNet = false;
+            apexPos = startPos;
+            landingTime = 0f;
+
+            int steps = Mathf.CeilToInt(maxTime / stepDt);
+            for (int i = 0; i < steps; i++)
+            {
+                Vector3 prevPos = simPos;
+                StepAerodynamics(ref simPos, ref simVel, stepDt, windVelocity);
+                landingTime = (i + 1) * stepDt;
+
+                if (simPos.y > apexPos.y)
+                {
+                    apexPos = simPos;
+                }
+
+                if ((prevPos.z < 0f && simPos.z >= 0f) || (prevPos.z > 0f && simPos.z <= 0f))
+                {
+                    float dz = simPos.z - prevPos.z;
+                    if (Mathf.Abs(dz) > 0.00001f)
+                    {
+                        float fracNet = Mathf.Clamp01(-prevPos.z / dz);
+                        Vector3 netPoint = Vector3.Lerp(prevPos, simPos, fracNet);
+                        if (yAtNet < 0f)
+                        {
+                            yAtNet = netPoint.y;
+                        }
+                    }
+
+                    if (CheckSweptNetCollision(prevPos, simPos, ref simPos, ref simVel, out bool crossedNow))
+                    {
+                        hitNet = true;
+                        if (crossedNow)
+                        {
+                            crossedNet = true;
+                        }
+                    }
+                    else if (crossedNow)
+                    {
+                        crossedNet = true;
+                    }
+                }
+
+                if (simPos.y <= corkRadius && simVel.y <= 0.1f)
+                {
+                    float frac = Mathf.Clamp01((prevPos.y - corkRadius) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
+                    Vector3 land = Vector3.Lerp(prevPos, simPos, frac);
+                    landingTime = (i + frac) * stepDt;
+                    landingPos = new Vector3(land.x, 0f, land.z);
+                    return;
+                }
+            }
+
+            landingPos = new Vector3(simPos.x, 0f, simPos.z);
+        }
 
         /// <summary>
         /// Simulates shuttlecock trajectory with current aerodynamic drag and weather params
         /// to predict where it will land on the court.
         /// </summary>
-        public Vector3 PredictLandingPosition(float maxTime = 4.0f, float timeStep = 0.02f)
+        public Vector3 PredictLandingPosition(float maxTime = 5.0f, float timeStep = 0.02f)
         {
-            Vector3 simPos = transform.position;
-            Vector3 simVel = rb != null ? rb.linearVelocity : Vector3.zero;
             if (!IsInFlight)
             {
-                return new Vector3(simPos.x, 0f, simPos.z);
+                Vector3 p = transform.position;
+                return new Vector3(p.x, 0f, p.z);
             }
 
-            int steps = Mathf.CeilToInt(maxTime / timeStep);
-            for (int i = 0; i < steps; i++)
-            {
-                Vector3 nextVel = simVel + ComputeAcceleration(simVel) * timeStep;
-                Vector3 nextPos = simPos + nextVel * timeStep;
-
-                // Approximate net stop in prediction if clearly hitting below net top
-                bool crossesNet = (simPos.z < 0f && nextPos.z >= 0f) || (simPos.z > 0f && nextPos.z <= 0f);
-                if (crossesNet)
-                {
-                    float t = Mathf.Clamp01(-simPos.z / (nextPos.z - simPos.z));
-                    Vector3 netHit = Vector3.Lerp(simPos, nextPos, t);
-                    if (Mathf.Abs(netHit.x) <= CourtDimensions.HalfDoublesWidth &&
-                        netHit.y >= CourtDimensions.NetBottomHeight &&
-                        netHit.y <= CourtDimensions.GetNetHeightAtX(netHit.x))
-                    {
-                        nextVel.z = -nextVel.z * netBounceDamping;
-                        nextVel.x *= 0.35f;
-                        nextPos = new Vector3(netHit.x, netHit.y, Mathf.Sign(simPos.z) * 0.05f);
-                    }
-                }
-
-                if (nextPos.y <= corkRadius)
-                {
-                    float frac = Mathf.Clamp01((simPos.y - corkRadius) / Mathf.Max(0.0001f, simPos.y - nextPos.y));
-                    Vector3 land = Vector3.Lerp(simPos, nextPos, frac);
-                    return new Vector3(land.x, 0f, land.z);
-                }
-
-                simPos = nextPos;
-                simVel = nextVel;
-            }
-
-            return new Vector3(simPos.x, 0f, simPos.z);
+            float dt = Mathf.Clamp(timeStep, SimSubStepDt, 0.025f);
+            SimulateTrajectory(
+                previousFixedPos,
+                currentVelocity,
+                environmentParams.windVelocityWorld,
+                maxTime,
+                dt,
+                out Vector3 landingPos,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _);
+            return landingPos;
         }
 
         /// <summary>
-        /// Solves an initial launch velocity from startPos to reach targetGroundPos with a desired flight time.
-        /// Ignores wind so real/mock outdoor wind genuinely deflects the shuttlecock trajectory.
+        /// Predicts landing position, remaining time to land, net hit risk, and flight apex.
+        /// Used by the enhanced LandingIndicator and AI.
         /// </summary>
-        public Vector3 SolveLaunchVelocity(Vector3 startPos, Vector3 targetGroundPos, float desiredFlightTime, float minNetClearance = 1.65f)
+        public bool PredictLandingDetails(
+            out Vector3 landingPos,
+            out float timeToLand,
+            out bool willHitNet,
+            out Vector3 apexPos,
+            float maxTime = 5.0f)
         {
-            Vector3 flatDelta = new Vector3(targetGroundPos.x - startPos.x, 0f, targetGroundPos.z - startPos.z);
-            float t = Mathf.Clamp(desiredFlightTime, 0.35f, 2.5f);
-
-            // Initial ballistic guess with drag compensation factor
-            Vector3 g = UnityEngine.Physics.gravity * environmentParams.rainGravityMultiplier;
-            float dragBoost = 1.55f;
-            Vector3 vGuess = new Vector3(
-                (flatDelta.x / t) * dragBoost,
-                ((targetGroundPos.y + 0.05f - startPos.y) - 0.5f * g.y * t * t) / t + 1.2f,
-                (flatDelta.z / t) * dragBoost
-            );
-
-            // Shooting refinement iterations against calm-air drag
-            const float simDt = 0.03f;
-            for (int iter = 0; iter < 8; iter++)
+            if (!IsInFlight)
             {
-                Vector3 simPos = startPos;
-                Vector3 simVel = vGuess;
-                Vector3 hitPoint = simPos;
-                float minYAtNet = float.MaxValue;
-                int maxSteps = Mathf.CeilToInt((t + 0.8f) / simDt);
+                Vector3 p = transform.position;
+                landingPos = new Vector3(p.x, 0f, p.z);
+                timeToLand = 0f;
+                willHitNet = false;
+                apexPos = p;
+                return false;
+            }
 
-                for (int s = 0; s < maxSteps; s++)
+            SimulateTrajectory(
+                previousFixedPos,
+                currentVelocity,
+                environmentParams.windVelocityWorld,
+                maxTime,
+                SimSubStepDt,
+                out landingPos,
+                out timeToLand,
+                out _,
+                out willHitNet,
+                out _,
+                out apexPos);
+            return true;
+        }
+
+        /// <summary>
+        /// Predicts where a hypothetical shot from startPos with initialVelocity will land,
+        /// also reporting whether it hit the net or failed to cross the net.
+        /// </summary>
+        public Vector3 PredictLandingPositionForVelocity(
+            Vector3 startPos,
+            Vector3 initialVelocity,
+            bool includeWind = true,
+            float maxTime = 5.0f)
+        {
+            SimulateTrajectory(
+                startPos,
+                initialVelocity,
+                includeWind ? environmentParams.windVelocityWorld : Vector3.zero,
+                maxTime,
+                SimSubStepDt,
+                out Vector3 landingPos,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _);
+            return landingPos;
+        }
+
+        /// <summary>
+        /// Detailed trajectory verification for AI shot planning (landing spot, flight time, net clearance, net fault).
+        /// </summary>
+        public void EvaluateShotTrajectory(
+            Vector3 startPos,
+            Vector3 initialVelocity,
+            bool includeWind,
+            out Vector3 landingPos,
+            out float flightTime,
+            out float yAtNet,
+            out bool hitNet,
+            out bool crossedNet,
+            float maxTime = 5.0f)
+        {
+            SimulateTrajectory(
+                startPos,
+                initialVelocity,
+                includeWind ? environmentParams.windVelocityWorld : Vector3.zero,
+                maxTime,
+                SimSubStepDt,
+                out landingPos,
+                out flightTime,
+                out yAtNet,
+                out hitNet,
+                out crossedNet,
+                out _);
+        }
+
+        /// <summary>
+        /// Predicts the optimal 3D intercept coordinate on targetSide where the shuttle enters
+        /// a comfortable hitting height window, allowing the AI to move smoothly into position.
+        /// </summary>
+        public bool PredictInterceptPoint(
+            CourtSide targetSide,
+            float preferredHitHeight,
+            float minHitHeight,
+            float maxHitHeight,
+            out Vector3 interceptPos,
+            out float timeToIntercept,
+            out Vector3 predictedLandingPos,
+            float maxTime = 5.0f)
+        {
+            Vector3 simPos = previousFixedPos;
+            Vector3 simVel = currentVelocity;
+            predictedLandingPos = new Vector3(simPos.x, 0f, simPos.z);
+            interceptPos = simPos;
+            timeToIntercept = 0f;
+
+            if (!IsInFlight)
+            {
+                return false;
+            }
+
+            bool foundIntercept = false;
+            float bestScore = float.MaxValue;
+            Vector3 bestPos = simPos;
+            float bestTime = 0f;
+
+            int steps = Mathf.CeilToInt(maxTime / SimSubStepDt);
+            for (int i = 0; i < steps; i++)
+            {
+                Vector3 prevPos = simPos;
+                StepAerodynamics(ref simPos, ref simVel, SimSubStepDt, environmentParams.windVelocityWorld);
+                float t = (i + 1) * SimSubStepDt;
+
+                if ((prevPos.z < 0f && simPos.z >= 0f) || (prevPos.z > 0f && simPos.z <= 0f))
                 {
-                    Vector3 prev = simPos;
-                    simVel += ComputeAcceleration(simVel, includeWind: false) * simDt;
-                    simPos += simVel * simDt;
-
-                    if ((prev.z < 0f && simPos.z >= 0f) || (prev.z > 0f && simPos.z <= 0f))
-                    {
-                        float fracNet = Mathf.Clamp01(-prev.z / (simPos.z - prev.z));
-                        minYAtNet = Mathf.Lerp(prev.y, simPos.y, fracNet);
-                    }
-
-                    if (simPos.y <= corkRadius && s > 2)
-                    {
-                        hitPoint = simPos;
-                        break;
-                    }
-                    hitPoint = simPos;
+                    CheckSweptNetCollision(prevPos, simPos, ref simPos, ref simVel, out _);
                 }
 
-                Vector3 error = targetGroundPos - hitPoint;
-                vGuess.x += error.x * 1.15f / t;
-                vGuess.z += error.z * 1.15f / t;
-                vGuess.y += error.y * 0.55f / t;
-
-                if (iter < 5 && minYAtNet < minNetClearance)
+                bool onTargetSide = targetSide == CourtSide.AI ? simPos.z >= 0.45f : simPos.z <= -0.45f;
+                if (onTargetSide && simPos.y >= minHitHeight && simPos.y <= maxHitHeight)
                 {
-                    vGuess.y += (minNetClearance - minYAtNet) * 1.25f;
+                    // Prefer descending shuttle near comfortable hitting height
+                    float heightDiff = Mathf.Abs(simPos.y - preferredHitHeight);
+                    float ascendingPenalty = simVel.y > 0.35f ? 0.85f : 0f;
+                    float score = heightDiff + ascendingPenalty;
+
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestPos = simPos;
+                        bestTime = t;
+                        foundIntercept = true;
+                    }
+                }
+
+                if (simPos.y <= corkRadius && simVel.y <= 0.1f)
+                {
+                    float frac = Mathf.Clamp01((prevPos.y - corkRadius) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
+                    Vector3 land = Vector3.Lerp(prevPos, simPos, frac);
+                    predictedLandingPos = new Vector3(land.x, 0f, land.z);
+                    if (!foundIntercept)
+                    {
+                        bestPos = new Vector3(land.x, Mathf.Max(minHitHeight, 0.5f), land.z);
+                        bestTime = (i + frac) * SimSubStepDt;
+                    }
+                    break;
                 }
             }
 
+            interceptPos = bestPos;
+            timeToIntercept = bestTime;
+            return foundIntercept;
+        }
+
+        /// <summary>
+        /// Solves an accurate initial launch velocity from startPos to reach targetGroundPos with
+        /// beginner-friendly pacing, guaranteed net clearance, and optional wind compensation.
+        /// Keeps windCompensationRatio = 0 by default so outdoor wind genuinely deflects shots.
+        /// </summary>
+        public Vector3 SolveLaunchVelocity(
+            Vector3 startPos,
+            Vector3 targetGroundPos,
+            float desiredFlightTime,
+            float minNetClearance = 1.65f,
+            float shotPowerScale = 1.0f,
+            float windCompensationRatio = 0.0f)
+        {
+            float combinedPace = Mathf.Clamp(shuttleSpeedMultiplier * shotPowerMultiplier * shotPowerScale, 0.40f, 1.85f);
+            float targetTime = Mathf.Clamp(desiredFlightTime / combinedPace, 0.55f, 3.20f);
+            float requiredNetY = Mathf.Max(CourtDimensions.NetHeightPost + 0.14f, minNetClearance * arcHeightScale);
+
+            Vector3 simWind = environmentParams.windVelocityWorld * Mathf.Clamp01(windCompensationRatio);
+            bool crossesNet = (startPos.z < 0f && targetGroundPos.z > 0f) || (startPos.z > 0f && targetGroundPos.z < 0f);
+
+            Vector3 flatDelta = new Vector3(targetGroundPos.x - startPos.x, 0f, targetGroundPos.z - startPos.z);
+            float dist = flatDelta.magnitude;
+            float k = GetDragFactor();
+            float gMag = GetEffectiveGravityMagnitude();
+
+            // Analytic quadratic-drag horizontal estimate
+            float horizSpeed = (k > 0.0001f && dist > 0.01f)
+                ? (Mathf.Exp(Mathf.Min(k * dist, 2.35f)) - 1f) / (k * targetTime)
+                : (dist / targetTime);
+
+            Vector3 vHoriz = dist > 0.001f ? (flatDelta / dist) * horizSpeed : Vector3.zero;
+            vHoriz -= new Vector3(simWind.x, 0f, simWind.z) * 0.65f;
+
+            // Analytic vertical estimate for target hang time
+            float vy = ((corkRadius - startPos.y) + 0.5f * gMag * targetTime * targetTime) / targetTime;
+            vy *= 1f + 0.18f * k * Mathf.Max(0f, vy) * targetTime * 0.5f;
+            vy = Mathf.Clamp(vy, -3.5f, 20f);
+
+            Vector3 vGuess = new Vector3(vHoriz.x, vy, vHoriz.z);
+
+            const int totalIterations = 22;
+            for (int iter = 0; iter < totalIterations; iter++)
+            {
+                float stepDt = iter < 16 ? 0.015f : SimSubStepDt;
+                float simMaxTime = Mathf.Max(targetTime + 1.8f, 4.2f);
+
+                SimulateTrajectory(
+                    startPos,
+                    vGuess,
+                    simWind,
+                    simMaxTime,
+                    stepDt,
+                    out Vector3 landPos,
+                    out float landTime,
+                    out float yAtNet,
+                    out bool hitNet,
+                    out bool didCrossNet,
+                    out _);
+
+                // Ensure the shot crosses the net cleanly before fitting horizontal landing
+                if (crossesNet && (hitNet || !didCrossNet || yAtNet < requiredNetY))
+                {
+                    if (!didCrossNet && !hitNet)
+                    {
+                        // Fell short before reaching net plane: add horizontal drive + slight lift
+                        Vector3 dirXZ = dist > 0.001f ? (flatDelta / dist) : Vector3.forward;
+                        vGuess.x += dirXZ.x * 1.4f;
+                        vGuess.z += dirXZ.z * 1.4f;
+                        vGuess.y = Mathf.Clamp(vGuess.y + 0.75f, -2f, 20f);
+                    }
+                    else
+                    {
+                        float clearanceDeficit = hitNet
+                            ? Mathf.Max(0.30f, requiredNetY - Mathf.Max(0f, yAtNet))
+                            : (requiredNetY - yAtNet);
+                        vGuess.y = Mathf.Clamp(vGuess.y + Mathf.Clamp(clearanceDeficit * 2.1f, 0.12f, 3.2f), -2f, 20f);
+                    }
+                    continue;
+                }
+
+                // Gently adjust vertical velocity in early iterations to match desired flight time
+                if (iter < 12 && Mathf.Abs(landTime - targetTime) > 0.07f)
+                {
+                    float timeError = targetTime - landTime;
+                    float vyAdjust = Mathf.Clamp(timeError * gMag * 0.40f, -1.4f, 1.4f);
+                    if (vyAdjust < 0f && crossesNet && yAtNet < requiredNetY + 0.16f)
+                    {
+                        vyAdjust = 0f;
+                    }
+                    vGuess.y = Mathf.Clamp(vGuess.y + vyAdjust, -3.5f, 20f);
+                }
+
+                // Horizontal damped Newton/Jacobian correction under quadratic drag
+                float errX = targetGroundPos.x - landPos.x;
+                float errZ = targetGroundPos.z - landPos.z;
+                float errMag = Mathf.Sqrt(errX * errX + errZ * errZ);
+
+                if (errMag < 0.02f && (!crossesNet || (!hitNet && yAtNet >= requiredNetY - 0.02f)))
+                {
+                    if (iter >= 16)
+                    {
+                        break;
+                    }
+                }
+
+                float vHorizMag = Mathf.Sqrt(vGuess.x * vGuess.x + vGuess.z * vGuess.z);
+                float effectiveTime = Mathf.Max(0.25f, landTime);
+                float dDistDv = Mathf.Max(0.18f, effectiveTime / (1f + k * vHorizMag * effectiveTime));
+                float gain = iter < 14 ? 0.72f : 0.60f;
+
+                vGuess.x += Mathf.Clamp((errX / dDistDv) * gain, -5.5f, 5.5f);
+                vGuess.z += Mathf.Clamp((errZ / dDistDv) * gain, -5.5f, 5.5f);
+            }
+
             return vGuess;
+        }
+
+        private void ApplyPlaceholderVisualScale()
+        {
+            if (placeholderVisual != null)
+            {
+                placeholderVisual.transform.localScale = Vector3.one * placeholderVisualScale;
+            }
+        }
+
+        private void ConfigureFlightTrailVisual(bool isSmash)
+        {
+            if (flightTrail == null)
+            {
+                return;
+            }
+
+            flightTrail.time = trailDuration;
+            flightTrail.minVertexDistance = trailMinVertexDistance;
+            flightTrail.shadowCastingMode = ShadowCastingMode.Off;
+            flightTrail.receiveShadows = false;
+            flightTrail.numCornerVertices = 2;
+            flightTrail.numCapVertices = 2;
+
+            AnimationCurve widthCurve = new AnimationCurve(
+                new Keyframe(0f, trailStartWidth),
+                new Keyframe(0.35f, trailStartWidth * 0.58f),
+                new Keyframe(1f, trailEndWidth)
+            );
+            flightTrail.widthCurve = widthCurve;
+            flightTrail.widthMultiplier = 1f;
+
+            Color headColor = isSmash ? smashTrailHeadColor : normalTrailHeadColor;
+            Color midColor = Color.Lerp(headColor, trailTailColor, 0.45f);
+            midColor.a = headColor.a * 0.55f;
+
+            Gradient gradient = new Gradient();
+            gradient.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(headColor, 0f),
+                    new GradientColorKey(midColor, 0.55f),
+                    new GradientColorKey(trailTailColor, 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(headColor.a, 0f),
+                    new GradientAlphaKey(midColor.a, 0.55f),
+                    new GradientAlphaKey(0f, 1f)
+                }
+            );
+            flightTrail.colorGradient = gradient;
+
+            if (runtimeTrailMaterial == null)
+            {
+                Shader unlitShader = Shader.Find("HDRP/Unlit");
+                if (unlitShader == null)
+                {
+                    unlitShader = Shader.Find("Sprites/Default");
+                }
+
+                if (unlitShader != null)
+                {
+                    runtimeTrailMaterial = new Material(unlitShader)
+                    {
+                        name = "Mat_RuntimeShuttleTrail"
+                    };
+                    ConfigureHdrpUnlitTransparent(runtimeTrailMaterial, headColor);
+                    flightTrail.sharedMaterial = runtimeTrailMaterial;
+                }
+            }
+            else
+            {
+                ConfigureHdrpUnlitTransparent(runtimeTrailMaterial, headColor);
+            }
+        }
+
+        private static void ConfigureHdrpUnlitTransparent(Material mat, Color color)
+        {
+            if (mat == null)
+            {
+                return;
+            }
+
+            if (mat.HasProperty("_SurfaceType"))
+            {
+                mat.SetFloat("_SurfaceType", 1f); // Transparent
+            }
+            if (mat.HasProperty("_BlendMode"))
+            {
+                mat.SetFloat("_BlendMode", 0f); // Alpha
+            }
+            if (mat.HasProperty("_AlphaCutoffEnable"))
+            {
+                mat.SetFloat("_AlphaCutoffEnable", 0f);
+            }
+            if (mat.HasProperty("_ZWrite"))
+            {
+                mat.SetFloat("_ZWrite", 0f);
+            }
+            if (mat.HasProperty("_UnlitColor"))
+            {
+                mat.SetColor("_UnlitColor", color);
+            }
+            if (mat.HasProperty("_BaseColor"))
+            {
+                mat.SetColor("_BaseColor", color);
+            }
+            if (mat.HasProperty("_Color"))
+            {
+                mat.SetColor("_Color", color);
+            }
+            if (mat.HasProperty("_EmissiveColor"))
+            {
+                mat.SetColor("_EmissiveColor", color * 0.45f);
+            }
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        private void EnsureGroundShadow()
+        {
+            if (groundShadowTransform != null)
+            {
+                return;
+            }
+
+            GameObject shadowGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            shadowGo.name = "ShuttleGroundShadow";
+            Collider col = shadowGo.GetComponent<Collider>();
+            if (col != null)
+            {
+                Destroy(col);
+            }
+
+            if (transform.parent != null)
+            {
+                shadowGo.transform.SetParent(transform.parent, true);
+            }
+
+            Renderer rend = shadowGo.GetComponent<Renderer>();
+            if (rend != null)
+            {
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+                rend.receiveShadows = false;
+
+                Shader shader = Shader.Find("HDRP/Unlit") ?? Shader.Find("Sprites/Default");
+                if (shader != null)
+                {
+                    runtimeShadowMaterial = new Material(shader) { name = "Mat_RuntimeShuttleShadow" };
+                    ConfigureHdrpUnlitTransparent(runtimeShadowMaterial, new Color(0.03f, 0.06f, 0.05f, 0.42f));
+                    rend.sharedMaterial = runtimeShadowMaterial;
+                }
+            }
+
+            groundShadowTransform = shadowGo.transform;
+            groundShadowTransform.localScale = new Vector3(0.24f, 0.002f, 0.24f);
+            shadowGo.SetActive(false);
+        }
+
+        private void UpdateGroundShadow()
+        {
+            if (!showGroundShadow)
+            {
+                if (groundShadowTransform != null && groundShadowTransform.gameObject.activeSelf)
+                {
+                    groundShadowTransform.gameObject.SetActive(false);
+                }
+                return;
+            }
+
+            if (groundShadowTransform == null)
+            {
+                EnsureGroundShadow();
+            }
+
+            bool visible = IsInFlight;
+            if (groundShadowTransform.gameObject.activeSelf != visible)
+            {
+                groundShadowTransform.gameObject.SetActive(visible);
+            }
+
+            if (!visible)
+            {
+                return;
+            }
+
+            Vector3 p = transform.position;
+            groundShadowTransform.position = new Vector3(p.x, 0.009f, p.z);
+            float heightFactor = Mathf.Clamp01(p.y / 5.5f);
+            float diameter = Mathf.Lerp(0.24f, 0.11f, heightFactor);
+            groundShadowTransform.localScale = new Vector3(diameter, 0.002f, diameter);
         }
 
         private void UpdateVisualOrientation(Vector3 direction)

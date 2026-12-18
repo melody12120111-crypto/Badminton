@@ -5,6 +5,7 @@ using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 using BadmintonGame.Core;
 using BadmintonGame.Environment;
+using BadmintonGame.Player;
 using BadmintonGame.Weather;
 
 namespace BadmintonGame.UI
@@ -17,6 +18,7 @@ namespace BadmintonGame.UI
         [Header("Core Reference")]
         [SerializeField] private BadmintonGameManager gameManager;
         [SerializeField] private WeatherManager weatherManager;
+        [SerializeField] private PlayerController playerController;
 
         [Header("HUD Texts")]
         [SerializeField] private Text scoreText;
@@ -35,6 +37,8 @@ namespace BadmintonGame.UI
         [SerializeField] private Button restartButton;
 
         private float calloutHideTime = -1f;
+        private GameObject smashPromptPanel;
+        private Text smashPromptText;
 
         private void Awake()
         {
@@ -49,6 +53,10 @@ namespace BadmintonGame.UI
             if (weatherManager == null)
             {
                 weatherManager = FindAnyObjectByType<WeatherManager>();
+            }
+            if (playerController == null)
+            {
+                playerController = FindAnyObjectByType<PlayerController>();
             }
 
             EnsureUIRaycastAndInputReady();
@@ -144,9 +152,12 @@ namespace BadmintonGame.UI
 
             if (controlsHintText != null)
             {
-                controlsHintText.text = "操作：WASD 移動 | Shift 加速 | 滑鼠瞄準 | 左鍵 擊球/殺球/發球 | 右鍵 放小球 | F1 切換模擬氣象";
+                controlsHintText.text = "操作：WASD 移動 | 滑鼠瞄準 | 左鍵/空白鍵 普通擊球/發球 | 右鍵 放短球 | Shift 殺球 | F1 切換晴天/陰雨";
             }
 
+            UpdateStartPanelInstructions();
+            EnsureSmashPromptUI();
+            AdjustWeatherPanelLayout();
             RefreshAll();
         }
 
@@ -161,6 +172,8 @@ namespace BadmintonGame.UI
                 }
             }
 
+            UpdateSmashPromptVisibility();
+
             // Keyboard convenience shortcut for starting / restarting match
             if (Keyboard.current != null &&
                 (Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame))
@@ -173,6 +186,93 @@ namespace BadmintonGame.UI
                 {
                     HandleRestartClicked();
                 }
+            }
+        }
+
+        private void UpdateStartPanelInstructions()
+        {
+            if (startPanel == null)
+            {
+                return;
+            }
+
+            foreach (Text txt in startPanel.GetComponentsInChildren<Text>(true))
+            {
+                if (txt.gameObject.name == "DescText")
+                {
+                    txt.text =
+                        "• WASD / 方向鍵：場地移動（可邊移動邊按 Shift 殺球）\n" +
+                        "• 滑鼠游標：瞄準對手場地落點與殺球方向\n" +
+                        "• 滑鼠左鍵 / 空白鍵：發球 / 普通擊球（高遠球、平球）\n" +
+                        "• 滑鼠右鍵：輕放短球（網前小球）\n" +
+                        "• Shift：獨立殺球（羽球進入適合高度與範圍時提示）\n" +
+                        "• F1 / 右上按鈕：切換晴天微風 / 陰天毛毛雨（不重置比賽）";
+                    txt.fontSize = 19;
+                    break;
+                }
+            }
+        }
+
+        private void EnsureSmashPromptUI()
+        {
+            if (smashPromptPanel != null)
+            {
+                return;
+            }
+
+            GameObject panel = new GameObject("SmashPromptPanel");
+            panel.transform.SetParent(transform, false);
+            RectTransform rt = panel.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = new Vector2(0f, 78f);
+            rt.sizeDelta = new Vector2(340f, 52f);
+
+            Image bg = panel.AddComponent<Image>();
+            bg.color = new Color(0.14f, 0.08f, 0.02f, 0.86f);
+            bg.raycastTarget = false;
+
+            GameObject txtGo = new GameObject("SmashPromptText");
+            txtGo.transform.SetParent(panel.transform, false);
+            RectTransform trt = txtGo.AddComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero;
+            trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero;
+            trt.offsetMax = Vector2.zero;
+
+            Text txt = txtGo.AddComponent<Text>();
+            txt.font = calloutText != null && calloutText.font != null
+                ? calloutText.font
+                : (controlsHintText != null ? controlsHintText.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
+            txt.text = "可殺球！按 Shift";
+            txt.fontSize = 28;
+            txt.fontStyle = FontStyle.Bold;
+            txt.color = new Color(1.0f, 0.82f, 0.20f, 1f);
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.raycastTarget = false;
+
+            smashPromptPanel = panel;
+            smashPromptText = txt;
+            smashPromptPanel.SetActive(false);
+        }
+
+        private void UpdateSmashPromptVisibility()
+        {
+            if (smashPromptPanel == null)
+            {
+                return;
+            }
+
+            if (playerController == null)
+            {
+                playerController = FindAnyObjectByType<PlayerController>();
+            }
+
+            bool show = playerController != null && playerController.CanSmashNow;
+            if (smashPromptPanel.activeSelf != show)
+            {
+                smashPromptPanel.SetActive(show);
             }
         }
 
@@ -273,28 +373,106 @@ namespace BadmintonGame.UI
             {
                 weatherManager = FindAnyObjectByType<WeatherManager>();
             }
-            weatherManager?.CycleMockWeatherPreset();
+            weatherManager?.ToggleOrCycleWeather();
         }
 
-        private void RefreshWeatherDisplay(WeatherData data)
+        private void AdjustWeatherPanelLayout()
         {
-            if (string.IsNullOrEmpty(data.sourceLabel))
+            if (weatherInfoText == null)
             {
                 return;
             }
 
-            string badge = data.isSimulatedTestData
-                ? "<color=#FFD54F>【測試資料・非真實氣象】</color>"
-                : "<color=#81C784>【真實觀測・CWA API】</color>";
+            RectTransform panelRt = weatherInfoText.transform.parent as RectTransform;
+            if (panelRt != null && panelRt.sizeDelta.y < 252f)
+            {
+                panelRt.sizeDelta = new Vector2(Mathf.Max(panelRt.sizeDelta.x, 420f), 258f);
+            }
+
+            RectTransform textRt = weatherInfoText.rectTransform;
+            textRt.anchoredPosition = new Vector2(0f, 24f);
+            textRt.sizeDelta = new Vector2(388f, 186f);
+            weatherInfoText.fontSize = 16;
+            weatherInfoText.lineSpacing = 1.08f;
+
+            if (weatherCycleButton != null)
+            {
+                RectTransform btnRt = weatherCycleButton.GetComponent<RectTransform>();
+                if (btnRt != null)
+                {
+                    btnRt.anchoredPosition = new Vector2(0f, -98f);
+                    btnRt.sizeDelta = new Vector2(280f, 36f);
+                }
+            }
+        }
+
+        private void RefreshWeatherDisplay(WeatherData data)
+        {
+            if (string.IsNullOrEmpty(data.sourceLabel) && string.IsNullOrEmpty(data.locationName))
+            {
+                return;
+            }
+
+            string badge;
+            if (data.isSimulatedTestData)
+            {
+                badge = "<color=#FFD54F>【模擬氣象・非真實觀測】</color>";
+            }
+            else if (data.hasOfficialMeasurements)
+            {
+                badge = "<color=#81C784>【中央氣象署 歷史觀測】</color>";
+            }
+            else
+            {
+                badge = "<color=#FFB74D>【待匯入 CWA 官方歷史資料】</color>";
+            }
+
+            string modeLabel = !string.IsNullOrEmpty(data.weatherModeLabel)
+                ? data.weatherModeLabel
+                : (data.weatherMode == WeatherMode.SunnyBreezy ? "晴天微風" : "陰天毛毛雨");
+
+            string stationDisplay = string.IsNullOrEmpty(data.stationId)
+                ? data.locationName
+                : $"{data.locationName} ({data.stationId})";
+
+            string dateText = string.IsNullOrEmpty(data.observationDateText) ? "待匯入" : data.observationDateText;
+            string timeText = string.IsNullOrEmpty(data.observationTimeText) ? "--:--" : data.observationTimeText;
+
+            string tempStr = data.temperatureCelsius > -100f ? $"{data.temperatureCelsius:F1}°C" : "--°C";
+            string humStr = data.humidityPercent >= 0f ? $"{data.humidityPercent:F0}%" : "--%";
+            string windSpdStr = data.windSpeedMps >= 0f ? $"{data.windSpeedMps:F1} m/s" : "-- m/s";
+            string windDirStr = data.windDirectionDegrees >= -100f
+                ? $"{data.GetWindCompassLabel()} {data.windDirectionDegrees:F0}°"
+                : "--";
+            string rainStr = data.rainfallMmPerHr >= 0f ? $"{data.rainfallMmPerHr:F1} mm/hr" : "-- mm/hr";
 
             SetWeatherReservedText(
                 $"{badge}\n" +
-                $"測站：{data.locationName}\n" +
-                $"溫度：{data.temperatureCelsius:F1}°C   濕度：{data.humidityPercent:F0}%\n" +
-                $"風速：{data.windSpeedMps:F1} m/s ({data.GetWindCompassLabel()} {data.windDirectionDegrees:F0}°)\n" +
-                $"降雨：{data.rainfallMmPerHr:F1} mm/hr\n" +
-                $"<size=14>{data.sourceLabel}</size>"
+                $"天氣模式：{modeLabel}\n" +
+                $"測站：{stationDisplay}\n" +
+                $"觀測日期：{dateText}   時間：{timeText}\n" +
+                $"溫度：{tempStr}   濕度：{humStr}\n" +
+                $"風速：{windSpdStr}   風向：{windDirStr}\n" +
+                $"降雨量：{rainStr}"
             );
+
+            if (weatherCycleButton != null)
+            {
+                Text btnLabel = weatherCycleButton.GetComponentInChildren<Text>();
+                if (btnLabel != null)
+                {
+                    if (weatherManager != null && weatherManager.SourceMode == WeatherSourceMode.TainanHistoricalJson)
+                    {
+                        btnLabel.text = data.weatherMode == WeatherMode.SunnyBreezy
+                            ? "切換至：陰天毛毛雨 (F1)"
+                            : "切換至：晴天微風 (F1)";
+                    }
+                    else
+                    {
+                        btnLabel.text = "切換氣象環境 (F1)";
+                    }
+                }
+            }
         }
 
         public void HandleStartClicked()

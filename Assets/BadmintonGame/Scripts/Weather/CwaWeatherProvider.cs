@@ -84,7 +84,7 @@ namespace BadmintonGame.Weather
             string stationId = string.IsNullOrEmpty(locationOrStationId) ? defaultStation : locationOrStationId;
             if (string.IsNullOrEmpty(stationId))
             {
-                stationId = "466920"; // 預設臺北站
+                stationId = "467410"; // 預設臺南氣象站
             }
 
             string url = $"{BaseEndpoint}?Authorization={UnityWebRequest.EscapeURL(apiKey)}&StationId={UnityWebRequest.EscapeURL(stationId)}";
@@ -113,7 +113,7 @@ namespace BadmintonGame.Weather
 
         private static string LoadAuthorizationKey(out string defaultStationId)
         {
-            defaultStationId = "466920";
+            defaultStationId = "467410";
 
             string envKey = System.Environment.GetEnvironmentVariable("CWA_API_KEY");
             if (!string.IsNullOrEmpty(envKey))
@@ -188,7 +188,11 @@ namespace BadmintonGame.Weather
                 rainfallMmPerHr = rain,
                 isSimulatedTestData = false,
                 sourceLabel = "【真實觀測・中央氣象署 CWA】",
-                observationTimeText = s.ObsTime != null ? s.ObsTime.DateTime : DateTime.Now.ToString("HH:mm:ss")
+                observationDateText = DateTime.Now.ToString("yyyy-MM-dd"),
+                observationTimeText = s.ObsTime != null ? s.ObsTime.DateTime : DateTime.Now.ToString("HH:mm:ss"),
+                weatherMode = rain >= 0.1f ? WeatherMode.OvercastDrizzle : WeatherMode.SunnyBreezy,
+                weatherModeLabel = rain >= 0.1f ? "陰天毛毛雨" : "晴天微風",
+                hasOfficialMeasurements = true
             };
             return true;
         }

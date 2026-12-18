@@ -531,9 +531,12 @@ namespace BadmintonGame.Editor
             GameObject trailObj = new GameObject("FlightTrail");
             trailObj.transform.SetParent(visualRoot.transform, false);
             TrailRenderer trail = trailObj.AddComponent<TrailRenderer>();
-            trail.time = 0.25f;
-            trail.startWidth = 0.032f;
-            trail.endWidth = 0.002f;
+            trail.time = 0.44f;
+            trail.startWidth = 0.068f;
+            trail.endWidth = 0.004f;
+            trail.minVertexDistance = 0.035f;
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trail.receiveShadows = false;
             trail.sharedMaterial = palette.ShuttleFeather;
             trail.emitting = false;
 
@@ -699,12 +702,13 @@ namespace BadmintonGame.Editor
             GameObject startOverlay = CreateUIPanel("StartPanel", canvasGo.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(700f, 410f), new Color(0.07f, 0.10f, 0.14f, 0.92f));
             CreateUIText("TitleText", startOverlay.transform, uiFont, "3D 戶外羽球（氣象物理整合版）", 36, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter, new Vector2(0f, 130f), new Vector2(660f, 60f));
             CreateUIText("DescText", startOverlay.transform, uiFont,
-                "• WASD / 方向鍵：場地移動（Shift 加速）\n" +
-                "• 滑鼠游標：瞄準對手場地落點\n" +
-                "• 滑鼠左鍵 / 空白鍵：發球 / 擊球 / 高球 / 殺球\n" +
-                "• 滑鼠右鍵：輕放小球（網前短球）\n" +
-                "• F1 / 右上按鈕：切換模擬氣象測試環境（風向會影響球路）",
-                21, FontStyle.Normal, new Color(0.86f, 0.90f, 0.94f), TextAnchor.MiddleLeft, new Vector2(0f, 10f), new Vector2(600f, 170f));
+                "• WASD / 方向鍵：場地移動（可邊移動邊按 Shift 殺球）\n" +
+                "• 滑鼠游標：瞄準對手場地落點與殺球方向\n" +
+                "• 滑鼠左鍵 / 空白鍵：發球 / 普通擊球（高遠球、平球）\n" +
+                "• 滑鼠右鍵：輕放短球（網前小球）\n" +
+                "• Shift：獨立殺球（羽球進入適合高度與範圍時提示）\n" +
+                "• F1 / 右上按鈕：切換晴天微風 / 陰天毛毛雨（不重置比賽）",
+                19, FontStyle.Normal, new Color(0.86f, 0.90f, 0.94f), TextAnchor.MiddleLeft, new Vector2(0f, 10f), new Vector2(600f, 185f));
             Button startBtn = CreateUIButton("StartButton", startOverlay.transform, uiFont, "開始比賽 (Start Match)", new Vector2(0f, -135f), new Vector2(300f, 62f), new Color(0.14f, 0.62f, 0.38f));
 
             // Game Over Overlay

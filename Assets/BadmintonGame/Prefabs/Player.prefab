@@ -497,15 +497,14 @@ MonoBehaviour:
   racketController: {fileID: 0}
   aimMarker: {fileID: 0}
   mainCamera: {fileID: 0}
-  moveSpeed: 5.8
-  sprintMultiplier: 1.35
+  moveSpeed: 7.2
   minZ: -7.6
   maxZ: -0.45
   maxX: 3.8
-  hitRadiusHorizontal: 2.15
-  hitMaxHeight: 2.95
-  hitMinHeight: 0.2
-  swingBufferDuration: 0.2
+  hitRadiusHorizontal: 2.35
+  hitMaxHeight: 3.15
+  hitMinHeight: 0.15
+  swingBufferDuration: 0.3
 --- !u!1 &4100482062500356225
 GameObject:
   m_ObjectHideFlags: 0

@@ -765,12 +765,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::BadmintonGame.AI.AIOpponentController
   gameManager: {fileID: 0}
   racketController: {fileID: 0}
-  moveSpeed: 5.1
-  hitRadiusHorizontal: 1.85
-  hitMaxHeight: 2.95
-  hitMinHeight: 0.25
-  aiServeDelay: 1.15
-  shotAimVariance: 0.35
+  moveSpeed: 5.45
+  hitRadiusHorizontal: 1.95
+  hitMaxHeight: 2.85
+  hitMinHeight: 0.28
+  aiServeDelay: 1.1
+  shotAimVariance: 0.2
 --- !u!1 &8567939497288610227
 GameObject:
   m_ObjectHideFlags: 0
