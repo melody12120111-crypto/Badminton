@@ -159,13 +159,13 @@ namespace BadmintonGame.Core
             if (playerTransform != null)
             {
                 playerTransform.position = CourtDimensions.GetServeStandPosition(CourtSide.Player, rightBox);
-                playerTransform.rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+                playerTransform.rotation = CourtDimensions.GetSideFacingRotation(CourtSide.Player);
             }
 
             if (aiTransform != null)
             {
                 aiTransform.position = CourtDimensions.GetServeStandPosition(CourtSide.AI, rightBox);
-                aiTransform.rotation = Quaternion.LookRotation(Vector3.back, Vector3.up);
+                aiTransform.rotation = CourtDimensions.GetSideFacingRotation(CourtSide.AI);
             }
         }
 
@@ -180,15 +180,19 @@ namespace BadmintonGame.Core
             {
                 Vector3 pos = shuttleServeAnchorPlayer != null
                     ? shuttleServeAnchorPlayer.position
-                    : (playerTransform != null ? playerTransform.position + new Vector3(0.35f, 1.05f, 0.45f) : new Vector3(1.1f, 1.05f, -2.4f));
-                shuttlecock.HoldAtPosition(pos, Vector3.forward);
+                    : (playerTransform != null
+                        ? playerTransform.position + CourtDimensions.CourtToWorldDirection(new Vector3(0.35f, 1.05f, 0.45f))
+                        : CourtDimensions.CourtToWorldPoint(new Vector3(1.1f, 1.05f, -2.4f)));
+                shuttlecock.HoldAtPosition(pos, CourtDimensions.CourtForward);
             }
             else
             {
                 Vector3 pos = shuttleServeAnchorAI != null
                     ? shuttleServeAnchorAI.position
-                    : (aiTransform != null ? aiTransform.position + new Vector3(-0.35f, 1.05f, -0.45f) : new Vector3(-1.1f, 1.05f, 2.4f));
-                shuttlecock.HoldAtPosition(pos, Vector3.back);
+                    : (aiTransform != null
+                        ? aiTransform.position + CourtDimensions.CourtToWorldDirection(new Vector3(-0.35f, 1.05f, -0.45f))
+                        : CourtDimensions.CourtToWorldPoint(new Vector3(-1.1f, 1.05f, 2.4f)));
+                shuttlecock.HoldAtPosition(pos, -CourtDimensions.CourtForward);
             }
         }
 
@@ -339,7 +343,7 @@ namespace BadmintonGame.Core
                     }
                     else
                     {
-                        landingIndicator.position = new Vector3(predicted.x, 0.018f, predicted.z);
+                        landingIndicator.position = new Vector3(predicted.x, CourtDimensions.CourtFloorY + 0.018f, predicted.z);
                     }
                 }
             }

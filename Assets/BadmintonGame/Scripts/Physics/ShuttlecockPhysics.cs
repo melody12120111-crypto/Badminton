@@ -331,18 +331,19 @@ namespace BadmintonGame.Physics
                     hasCrossedNetThisShot = true;
                 }
 
-                // Swept / Floor Landing Check (only when genuinely descending to floor height)
-                if (pos.y <= corkRadius && vel.y <= 0.1f)
+                // Swept / Floor Landing Check (only when genuinely descending to court floor height)
+                float floorY = CourtDimensions.CourtFloorY;
+                if (pos.y <= floorY + corkRadius && vel.y <= 0.1f)
                 {
-                    float frac = Mathf.Clamp01((stepPrev.y - corkRadius) / Mathf.Max(0.0001f, stepPrev.y - pos.y));
+                    float frac = Mathf.Clamp01((stepPrev.y - (floorY + corkRadius)) / Mathf.Max(0.0001f, stepPrev.y - pos.y));
                     Vector3 landPos = Vector3.Lerp(stepPrev, pos, frac);
-                    landPos.y = corkRadius;
+                    landPos.y = floorY + corkRadius;
 
                     rb.position = landPos;
                     transform.position = landPos;
                     previousFixedPos = landPos;
                     StopShuttle();
-                    OnLanded?.Invoke(new Vector3(landPos.x, 0f, landPos.z));
+                    OnLanded?.Invoke(new Vector3(landPos.x, floorY, landPos.z));
                     return;
                 }
             }
@@ -410,46 +411,55 @@ namespace BadmintonGame.Physics
             out bool crossedNetPlane)
         {
             crossedNetPlane = false;
-            bool crossedPlane = (fromPos.z < 0f && toPos.z >= 0f) || (fromPos.z > 0f && toPos.z <= 0f);
+            Vector3 fromLocal = CourtDimensions.WorldToCourtPoint(fromPos);
+            Vector3 toLocal = CourtDimensions.WorldToCourtPoint(toPos);
+
+            bool crossedPlane = (fromLocal.z < 0f && toLocal.z >= 0f) || (fromLocal.z > 0f && toLocal.z <= 0f);
             if (!crossedPlane)
             {
                 return false;
             }
 
-            float dz = toPos.z - fromPos.z;
+            float dz = toLocal.z - fromLocal.z;
             if (Mathf.Abs(dz) < 0.00001f)
             {
                 return false;
             }
 
-            float t = Mathf.Clamp01(-fromPos.z / dz);
-            Vector3 hitPoint = Vector3.Lerp(fromPos, toPos, t);
+            float t = Mathf.Clamp01(-fromLocal.z / dz);
+            Vector3 hitLocal = Vector3.Lerp(fromLocal, toLocal, t);
 
-            if (Mathf.Abs(hitPoint.x) > CourtDimensions.HalfDoublesWidth + corkRadius)
+            if (Mathf.Abs(hitLocal.x) > CourtDimensions.HalfDoublesWidth + corkRadius)
             {
                 crossedNetPlane = true;
                 return false;
             }
 
-            float netTop = CourtDimensions.GetNetHeightAtX(hitPoint.x);
-            if (hitPoint.y <= netTop + corkRadius)
+            float netTop = CourtDimensions.GetNetHeightAtX(hitLocal.x);
+            if (hitLocal.y <= netTop + corkRadius)
             {
+                Vector3 velLocal = CourtDimensions.WorldToCourtDirection(velocity);
+
                 // Slight net-tape clip forgiveness if shuttle is right at top edge with forward momentum
-                if (hitPoint.y >= netTop - netTapeTrickleThreshold && velocity.y > -1.8f)
+                if (hitLocal.y >= netTop - netTapeTrickleThreshold && velLocal.y > -1.8f)
                 {
-                    velocity.x *= 0.68f;
-                    velocity.z *= 0.45f;
-                    velocity.y = Mathf.Max(velocity.y * 0.5f, 1.05f);
-                    float forwardSign = fromPos.z < 0f ? 1f : -1f;
-                    correctedPos = hitPoint + new Vector3(0f, 0.035f, forwardSign * (corkRadius + 0.02f));
+                    velLocal.x *= 0.68f;
+                    velLocal.z *= 0.45f;
+                    velLocal.y = Mathf.Max(velLocal.y * 0.5f, 1.05f);
+                    float forwardSign = fromLocal.z < 0f ? 1f : -1f;
+                    Vector3 correctedLocal = hitLocal + new Vector3(0f, 0.035f, forwardSign * (corkRadius + 0.02f));
+                    correctedPos = CourtDimensions.CourtToWorldPoint(correctedLocal);
+                    velocity = CourtDimensions.CourtToWorldDirection(velLocal);
                     crossedNetPlane = true;
                     return true;
                 }
 
                 // Block both net mesh hits and illegal under-net passes on the hitter's side
-                float pushSign = fromPos.z < 0f ? -1f : 1f;
-                correctedPos = new Vector3(hitPoint.x, Mathf.Max(corkRadius + 0.01f, hitPoint.y), pushSign * (corkRadius + 0.02f));
-                velocity = new Vector3(velocity.x * 0.35f, Mathf.Min(velocity.y * 0.2f, 0.4f), -velocity.z * netBounceDamping);
+                float pushSign = fromLocal.z < 0f ? -1f : 1f;
+                Vector3 blockedLocal = new Vector3(hitLocal.x, Mathf.Max(corkRadius + 0.01f, hitLocal.y), pushSign * (corkRadius + 0.02f));
+                Vector3 bouncedLocalVel = new Vector3(velLocal.x * 0.35f, Mathf.Min(velLocal.y * 0.2f, 0.4f), -velLocal.z * netBounceDamping);
+                correctedPos = CourtDimensions.CourtToWorldPoint(blockedLocal);
+                velocity = CourtDimensions.CourtToWorldDirection(bouncedLocalVel);
                 crossedNetPlane = false;
                 return true;
             }
@@ -471,6 +481,7 @@ namespace BadmintonGame.Physics
             out bool crossedNet,
             out Vector3 apexPos)
         {
+            float floorY = CourtDimensions.CourtFloorY;
             Vector3 simPos = startPos;
             Vector3 simVel = initialVelocity;
             yAtNet = -1f;
@@ -491,16 +502,19 @@ namespace BadmintonGame.Physics
                     apexPos = simPos;
                 }
 
-                if ((prevPos.z < 0f && simPos.z >= 0f) || (prevPos.z > 0f && simPos.z <= 0f))
+                Vector3 prevLocal = CourtDimensions.WorldToCourtPoint(prevPos);
+                Vector3 simLocal = CourtDimensions.WorldToCourtPoint(simPos);
+                if ((prevLocal.z < 0f && simLocal.z >= 0f) || (prevLocal.z > 0f && simLocal.z <= 0f))
                 {
-                    float dz = simPos.z - prevPos.z;
+                    float dz = simLocal.z - prevLocal.z;
                     if (Mathf.Abs(dz) > 0.00001f)
                     {
-                        float fracNet = Mathf.Clamp01(-prevPos.z / dz);
-                        Vector3 netPoint = Vector3.Lerp(prevPos, simPos, fracNet);
+                        float fracNet = Mathf.Clamp01(-prevLocal.z / dz);
+                        Vector3 netLocal = Vector3.Lerp(prevLocal, simLocal, fracNet);
                         if (yAtNet < 0f)
                         {
-                            yAtNet = netPoint.y;
+                            // Height above the court floor plane
+                            yAtNet = netLocal.y;
                         }
                     }
 
@@ -518,17 +532,17 @@ namespace BadmintonGame.Physics
                     }
                 }
 
-                if (simPos.y <= corkRadius && simVel.y <= 0.1f)
+                if (simPos.y <= floorY + corkRadius && simVel.y <= 0.1f)
                 {
-                    float frac = Mathf.Clamp01((prevPos.y - corkRadius) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
+                    float frac = Mathf.Clamp01((prevPos.y - (floorY + corkRadius)) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
                     Vector3 land = Vector3.Lerp(prevPos, simPos, frac);
                     landingTime = (i + frac) * stepDt;
-                    landingPos = new Vector3(land.x, 0f, land.z);
+                    landingPos = new Vector3(land.x, floorY, land.z);
                     return;
                 }
             }
 
-            landingPos = new Vector3(simPos.x, 0f, simPos.z);
+            landingPos = new Vector3(simPos.x, floorY, simPos.z);
         }
 
         /// <summary>
@@ -540,7 +554,7 @@ namespace BadmintonGame.Physics
             if (!IsInFlight)
             {
                 Vector3 p = transform.position;
-                return new Vector3(p.x, 0f, p.z);
+                return new Vector3(p.x, CourtDimensions.CourtFloorY, p.z);
             }
 
             float dt = Mathf.Clamp(timeStep, SimSubStepDt, 0.025f);
@@ -573,7 +587,7 @@ namespace BadmintonGame.Physics
             if (!IsInFlight)
             {
                 Vector3 p = transform.position;
-                landingPos = new Vector3(p.x, 0f, p.z);
+                landingPos = new Vector3(p.x, CourtDimensions.CourtFloorY, p.z);
                 timeToLand = 0f;
                 willHitNet = false;
                 apexPos = p;
@@ -662,9 +676,10 @@ namespace BadmintonGame.Physics
             out Vector3 predictedLandingPos,
             float maxTime = 5.0f)
         {
+            float floorY = CourtDimensions.CourtFloorY;
             Vector3 simPos = previousFixedPos;
             Vector3 simVel = currentVelocity;
-            predictedLandingPos = new Vector3(simPos.x, 0f, simPos.z);
+            predictedLandingPos = new Vector3(simPos.x, floorY, simPos.z);
             interceptPos = simPos;
             timeToIntercept = 0f;
 
@@ -685,16 +700,19 @@ namespace BadmintonGame.Physics
                 StepAerodynamics(ref simPos, ref simVel, SimSubStepDt, environmentParams.windVelocityWorld);
                 float t = (i + 1) * SimSubStepDt;
 
-                if ((prevPos.z < 0f && simPos.z >= 0f) || (prevPos.z > 0f && simPos.z <= 0f))
+                Vector3 prevLocal = CourtDimensions.WorldToCourtPoint(prevPos);
+                Vector3 simLocal = CourtDimensions.WorldToCourtPoint(simPos);
+                if ((prevLocal.z < 0f && simLocal.z >= 0f) || (prevLocal.z > 0f && simLocal.z <= 0f))
                 {
                     CheckSweptNetCollision(prevPos, simPos, ref simPos, ref simVel, out _);
+                    simLocal = CourtDimensions.WorldToCourtPoint(simPos);
                 }
 
-                bool onTargetSide = targetSide == CourtSide.AI ? simPos.z >= 0.45f : simPos.z <= -0.45f;
-                if (onTargetSide && simPos.y >= minHitHeight && simPos.y <= maxHitHeight)
+                bool onTargetSide = targetSide == CourtSide.AI ? simLocal.z >= 0.45f : simLocal.z <= -0.45f;
+                if (onTargetSide && simLocal.y >= minHitHeight && simLocal.y <= maxHitHeight)
                 {
-                    // Prefer descending shuttle near comfortable hitting height
-                    float heightDiff = Mathf.Abs(simPos.y - preferredHitHeight);
+                    // Prefer descending shuttle near comfortable hitting height above court floor
+                    float heightDiff = Mathf.Abs(simLocal.y - preferredHitHeight);
                     float ascendingPenalty = simVel.y > 0.35f ? 0.85f : 0f;
                     float score = heightDiff + ascendingPenalty;
 
@@ -707,14 +725,14 @@ namespace BadmintonGame.Physics
                     }
                 }
 
-                if (simPos.y <= corkRadius && simVel.y <= 0.1f)
+                if (simPos.y <= floorY + corkRadius && simVel.y <= 0.1f)
                 {
-                    float frac = Mathf.Clamp01((prevPos.y - corkRadius) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
+                    float frac = Mathf.Clamp01((prevPos.y - (floorY + corkRadius)) / Mathf.Max(0.0001f, prevPos.y - simPos.y));
                     Vector3 land = Vector3.Lerp(prevPos, simPos, frac);
-                    predictedLandingPos = new Vector3(land.x, 0f, land.z);
+                    predictedLandingPos = new Vector3(land.x, floorY, land.z);
                     if (!foundIntercept)
                     {
-                        bestPos = new Vector3(land.x, Mathf.Max(minHitHeight, 0.5f), land.z);
+                        bestPos = new Vector3(land.x, floorY + Mathf.Max(minHitHeight, 0.5f), land.z);
                         bestTime = (i + frac) * SimSubStepDt;
                     }
                     break;
@@ -744,7 +762,9 @@ namespace BadmintonGame.Physics
             float requiredNetY = Mathf.Max(CourtDimensions.NetHeightPost + 0.14f, minNetClearance * arcHeightScale);
 
             Vector3 simWind = environmentParams.windVelocityWorld * Mathf.Clamp01(windCompensationRatio);
-            bool crossesNet = (startPos.z < 0f && targetGroundPos.z > 0f) || (startPos.z > 0f && targetGroundPos.z < 0f);
+            Vector3 startLocal = CourtDimensions.WorldToCourtPoint(startPos);
+            Vector3 targetLocal = CourtDimensions.WorldToCourtPoint(targetGroundPos);
+            bool crossesNet = (startLocal.z < 0f && targetLocal.z > 0f) || (startLocal.z > 0f && targetLocal.z < 0f);
 
             Vector3 flatDelta = new Vector3(targetGroundPos.x - startPos.x, 0f, targetGroundPos.z - startPos.z);
             float dist = flatDelta.magnitude;
@@ -759,8 +779,8 @@ namespace BadmintonGame.Physics
             Vector3 vHoriz = dist > 0.001f ? (flatDelta / dist) * horizSpeed : Vector3.zero;
             vHoriz -= new Vector3(simWind.x, 0f, simWind.z) * 0.65f;
 
-            // Analytic vertical estimate for target hang time
-            float vy = ((corkRadius - startPos.y) + 0.5f * gMag * targetTime * targetTime) / targetTime;
+            // Analytic vertical estimate for target hang time relative to court floor height
+            float vy = ((corkRadius - startLocal.y) + 0.5f * gMag * targetTime * targetTime) / targetTime;
             vy *= 1f + 0.18f * k * Mathf.Max(0f, vy) * targetTime * 0.5f;
             vy = Mathf.Clamp(vy, -3.5f, 20f);
 
@@ -1028,9 +1048,10 @@ namespace BadmintonGame.Physics
                 return;
             }
 
+            float floorY = CourtDimensions.CourtFloorY;
             Vector3 p = transform.position;
-            groundShadowTransform.position = new Vector3(p.x, 0.009f, p.z);
-            float heightFactor = Mathf.Clamp01(p.y / 5.5f);
+            groundShadowTransform.position = new Vector3(p.x, floorY + 0.009f, p.z);
+            float heightFactor = Mathf.Clamp01((p.y - floorY) / 5.5f);
             float diameter = Mathf.Lerp(0.24f, 0.11f, heightFactor);
             groundShadowTransform.localScale = new Vector3(diameter, 0.002f, diameter);
         }

@@ -30,7 +30,7 @@ namespace BadmintonGame.Weather
             },
             new WeatherData
             {
-                locationName = "臺北戶外球場（測試場景）",
+                locationName = "桃園介壽公園戶外球場（模擬測試）",
                 stationId = "MOCK-01",
                 temperatureCelsius = 26.5f,
                 humidityPercent = 68f,

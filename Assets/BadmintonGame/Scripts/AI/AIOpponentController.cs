@@ -197,6 +197,13 @@ namespace BadmintonGame.AI
                 return;
             }
 
+            if (gameManager.CurrentPhase == MatchPhase.ReadyToStart || gameManager.CurrentPhase == MatchPhase.MatchOver)
+            {
+                shotPlanInitialized = false;
+                serveTimer = 0f;
+                return;
+            }
+
             if (gameManager.CurrentPhase == MatchPhase.Serving)
             {
                 shotPlanInitialized = false;
@@ -227,7 +234,7 @@ namespace BadmintonGame.AI
 
             if (gameManager.Shuttlecock != null && racketController != null)
             {
-                gameManager.Shuttlecock.HoldAtPosition(racketController.ServeAnchor.position, Vector3.back);
+                gameManager.Shuttlecock.HoldAtPosition(racketController.ServeAnchor.position, -CourtDimensions.CourtForward);
             }
 
             serveTimer += Time.deltaTime;
@@ -255,7 +262,7 @@ namespace BadmintonGame.AI
             float targetX = targetXSign * Random.Range(safeMinX, safeMaxX);
             float targetZ = -Random.Range(CourtDimensions.ShortServiceLineZ + 0.90f, CourtDimensions.HalfLength - 1.30f);
 
-            Vector3 target = new Vector3(targetX, 0f, targetZ);
+            Vector3 target = CourtDimensions.CourtToWorldPoint(new Vector3(targetX, 0f, targetZ));
             Vector3 startPos = shuttle.transform.position;
             float serveFlightTime = 1.52f;
             Vector3 velocity = shuttle.SolveLaunchVelocity(
@@ -271,7 +278,8 @@ namespace BadmintonGame.AI
                 out Vector3 verifiedLand, out _, out _, out bool hitNet, out bool crossedNet);
             if (!crossedNet || hitNet || !CourtDimensions.IsInServiceBox(verifiedLand, CourtSide.AI, rightBox, singlesOnly: true, lineTolerance: -0.18f))
             {
-                Vector3 centerBoxTarget = new Vector3(targetXSign * 1.25f, 0f, -3.85f);
+                Vector3 centerBoxLocal = new Vector3(targetXSign * 1.25f, 0f, -3.85f);
+                Vector3 centerBoxTarget = CourtDimensions.CourtToWorldPoint(centerBoxLocal);
                 velocity = shuttle.SolveLaunchVelocity(
                     startPos,
                     centerBoxTarget,
@@ -279,7 +287,7 @@ namespace BadmintonGame.AI
                     minNetClearance: 1.94f,
                     shotPowerScale: shotPowerMultiplier,
                     windCompensationRatio: 1.0f);
-                targetX = centerBoxTarget.x;
+                targetX = centerBoxLocal.x;
             }
 
             lastAimTargetX = targetX;
@@ -317,7 +325,9 @@ namespace BadmintonGame.AI
 
             Vector3 shuttlePos = shuttle.transform.position;
             Vector3 shuttleVel = shuttle.CurrentVelocity;
-            bool headingToAI = shuttlePos.z > -0.45f || shuttleVel.z > 0.20f;
+            Vector3 shuttleLocal = CourtDimensions.WorldToCourtPoint(shuttlePos);
+            Vector3 shuttleVelLocal = CourtDimensions.WorldToCourtDirection(shuttleVel);
+            bool headingToAI = shuttleLocal.z > -0.45f || shuttleVelLocal.z > 0.20f;
             if (!headingToAI)
             {
                 MoveToward(GetDefensiveBasePosition());
@@ -334,8 +344,11 @@ namespace BadmintonGame.AI
                 out _,
                 out Vector3 predictedLanding);
 
+            Vector3 interceptLocal = CourtDimensions.WorldToCourtPoint(interceptPos);
+            Vector3 predictedLandingLocal = CourtDimensions.WorldToCourtPoint(predictedLanding);
+
             // If shot is falling on player's own side (e.g. hit net), stay at defensive base
-            if (predictedLanding.z <= 0.10f && shuttlePos.z < 0f)
+            if (predictedLandingLocal.z <= 0.10f && shuttleLocal.z < 0f)
             {
                 MoveToward(GetDefensiveBasePosition());
                 return;
@@ -356,12 +369,12 @@ namespace BadmintonGame.AI
             }
 
             // Move smoothly (no teleportation) slightly behind intercept point so AI hits in front of its body
-            Vector3 desiredStand = new Vector3(
-                Mathf.Clamp(interceptPos.x, -CourtDimensions.HalfDoublesWidth - 0.15f, CourtDimensions.HalfDoublesWidth + 0.15f),
+            Vector3 desiredStandLocal = new Vector3(
+                Mathf.Clamp(interceptLocal.x, -CourtDimensions.HalfDoublesWidth - 0.15f, CourtDimensions.HalfDoublesWidth + 0.15f),
                 0f,
-                Mathf.Clamp(interceptPos.z + 0.22f, 0.72f, CourtDimensions.HalfLength + 0.25f)
+                Mathf.Clamp(interceptLocal.z + 0.22f, 0.72f, CourtDimensions.HalfLength + 0.25f)
             );
-            MoveToward(desiredStand);
+            MoveToward(CourtDimensions.CourtToWorldPoint(desiredStandLocal));
 
             // Prevent consecutive-frame double hits
             if (Time.time - lastHitTime < 0.25f)
@@ -377,22 +390,23 @@ namespace BadmintonGame.AI
 
         private Vector3 GetDefensiveBasePosition()
         {
-            // Cover court center while slightly shading toward the side of AI's previous shot
+            // Cover court center while slightly shading toward the side of AI's previous shot (court-local)
             float shadeX = Mathf.Clamp(lastAimTargetX * 0.22f, -0.55f, 0.55f);
-            return new Vector3(shadeX, 0f, 3.45f);
+            return CourtDimensions.CourtToWorldPoint(new Vector3(shadeX, 0f, 3.45f));
         }
 
         private bool IsClearlyOutOfBoundsOnAISide(Vector3 predictedLanding)
         {
-            if (predictedLanding.z <= 0.10f)
+            Vector3 localLanding = CourtDimensions.WorldToCourtPoint(predictedLanding);
+            if (localLanding.z <= 0.10f)
             {
                 return false;
             }
 
             if (gameManager.IsCurrentShotServe)
             {
-                bool inBox = CourtDimensions.IsInServiceBox(
-                    predictedLanding,
+                bool inBox = CourtDimensions.IsLocalInServiceBox(
+                    localLanding,
                     CourtSide.Player,
                     gameManager.ServeFromRightBox,
                     singlesOnly: true,
@@ -402,22 +416,25 @@ namespace BadmintonGame.AI
 
             float outX = CourtDimensions.HalfSinglesWidth + letOutOfBoundsMargin;
             float outZ = CourtDimensions.HalfLength + letOutOfBoundsMargin;
-            return Mathf.Abs(predictedLanding.x) > outX || predictedLanding.z > outZ;
+            return Mathf.Abs(localLanding.x) > outX || localLanding.z > outZ;
         }
 
         private bool ShouldStrikeShuttleNow(Vector3 shuttlePos, Vector3 shuttleVel)
         {
-            if (shuttlePos.z < 0.35f)
+            Vector3 shuttleLocal = CourtDimensions.WorldToCourtPoint(shuttlePos);
+            Vector3 aiLocal = CourtDimensions.WorldToCourtPoint(transform.position);
+
+            if (shuttleLocal.z < 0.35f)
             {
                 return false;
             }
 
-            if (shuttlePos.y < hitMinHeight || shuttlePos.y > hitMaxHeight)
+            if (shuttleLocal.y < hitMinHeight || shuttleLocal.y > hitMaxHeight)
             {
                 return false;
             }
 
-            Vector2 flatDelta = new Vector2(shuttlePos.x - transform.position.x, shuttlePos.z - transform.position.z);
+            Vector2 flatDelta = new Vector2(shuttleLocal.x - aiLocal.x, shuttleLocal.z - aiLocal.z);
             float flatDist = flatDelta.magnitude;
             if (flatDist > hitRadiusHorizontal)
             {
@@ -425,27 +442,29 @@ namespace BadmintonGame.AI
             }
 
             bool isDescending = shuttleVel.y <= 0.45f;
-            bool inSweetHeight = shuttlePos.y <= 2.05f;
-            bool closeEnoughOverhead = flatDist <= 1.05f && shuttlePos.y <= 2.55f && shuttlePos.z >= 1.35f;
-            bool emergencyLowSave = shuttlePos.y <= 1.05f;
+            bool inSweetHeight = shuttleLocal.y <= 2.05f;
+            bool closeEnoughOverhead = flatDist <= 1.05f && shuttleLocal.y <= 2.55f && shuttleLocal.z >= 1.35f;
+            bool emergencyLowSave = shuttleLocal.y <= 1.05f;
 
             return isDescending || inSweetHeight || closeEnoughOverhead || emergencyLowSave;
         }
 
         private void PerformAIReturn(ShuttlecockPhysics shuttle, Vector3 shuttlePos)
         {
-            Vector3 playerPos = gameManager.PlayerTransform != null
+            Vector3 shuttleLocal = CourtDimensions.WorldToCourtPoint(shuttlePos);
+            Vector3 playerPosWorld = gameManager.PlayerTransform != null
                 ? gameManager.PlayerTransform.position
                 : CourtDimensions.GetReadyPosition(CourtSide.Player);
+            Vector3 playerLocal = CourtDimensions.WorldToCourtPoint(playerPosWorld);
 
-            ChooseTacticalShot(shuttlePos, playerPos, out ShotType chosenShot, out float flightTime, out float minNetClearance, out float targetZ);
+            ChooseTacticalShot(shuttleLocal, playerLocal, out ShotType chosenShot, out float flightTime, out float minNetClearance, out float targetZ);
 
             float safeHalfWidth = Mathf.Max(0.85f, CourtDimensions.HalfSinglesWidth - aimSafetyMargin);
             float safeDeepZ = -(CourtDimensions.HalfLength - aimSafetyMargin);
             float safeFrontZ = -Mathf.Max(1.30f, 1.00f + aimSafetyMargin * 0.42f);
 
             targetZ = Mathf.Clamp(targetZ, safeDeepZ, safeFrontZ);
-            float targetX = ChooseTacticalTargetX(playerPos, safeHalfWidth);
+            float targetX = ChooseTacticalTargetX(playerLocal, safeHalfWidth);
 
             // Occasional natural unforced error when accuracy roll fails (never wild constant out-of-bounds)
             bool forceRealisticNetClip = false;
@@ -472,10 +491,11 @@ namespace BadmintonGame.AI
                 }
             }
 
-            Vector3 target = new Vector3(targetX, 0f, targetZ);
+            Vector3 targetLocal = new Vector3(targetX, 0f, targetZ);
+            Vector3 targetWorld = CourtDimensions.CourtToWorldPoint(targetLocal);
             Vector3 velocity = shuttle.SolveLaunchVelocity(
                 shuttlePos,
-                target,
+                targetWorld,
                 flightTime,
                 minNetClearance,
                 shotPowerMultiplier,
@@ -483,12 +503,13 @@ namespace BadmintonGame.AI
 
             if (forceRealisticNetClip)
             {
-                // Realistic low shot clipping the upper net mesh/tape (1.28~1.48m at Z = 0)
-                Vector3 netPoint = new Vector3(
-                    Mathf.Lerp(shuttlePos.x, target.x, 0.5f),
+                // Realistic low shot clipping the upper net mesh/tape (1.28~1.48m at court local Z = 0)
+                Vector3 netPointLocal = new Vector3(
+                    Mathf.Lerp(shuttleLocal.x, targetLocal.x, 0.5f),
                     Random.Range(1.24f, 1.46f),
                     0f);
-                Vector3 toNet = netPoint - shuttlePos;
+                Vector3 netPointWorld = CourtDimensions.CourtToWorldPoint(netPointLocal);
+                Vector3 toNet = netPointWorld - shuttlePos;
                 float tNet = Mathf.Clamp(toNet.magnitude / 12.5f, 0.22f, 0.65f);
                 float gMag = shuttle.GetEffectiveGravityMagnitude();
                 velocity = new Vector3(
@@ -510,27 +531,29 @@ namespace BadmintonGame.AI
                     out bool hitNet,
                     out bool crossedNet);
 
-                bool validPlayerSide = crossedNet && !hitNet && predictedLand.z < -0.55f;
-                bool safelyInCourt = CourtDimensions.IsPointInCourt(predictedLand, singlesOnly: true, lineTolerance: -0.25f);
+                Vector3 predictedLandLocal = CourtDimensions.WorldToCourtPoint(predictedLand);
+                bool validPlayerSide = crossedNet && !hitNet && predictedLandLocal.z < -0.55f;
+                bool safelyInCourt = CourtDimensions.IsLocalPointInCourt(predictedLandLocal, singlesOnly: true, lineTolerance: -0.25f);
 
                 if (!validPlayerSide || !safelyInCourt)
                 {
-                    Vector3 saferTarget = new Vector3(
-                        Mathf.Clamp(target.x * 0.76f, -safeHalfWidth * 0.88f, safeHalfWidth * 0.88f),
+                    Vector3 saferTargetLocal = new Vector3(
+                        Mathf.Clamp(targetLocal.x * 0.76f, -safeHalfWidth * 0.88f, safeHalfWidth * 0.88f),
                         0f,
-                        Mathf.Clamp(target.z, safeDeepZ + 0.30f, safeFrontZ - 0.22f)
+                        Mathf.Clamp(targetLocal.z, safeDeepZ + 0.30f, safeFrontZ - 0.22f)
                     );
+                    Vector3 saferTargetWorld = CourtDimensions.CourtToWorldPoint(saferTargetLocal);
                     float saferClearance = Mathf.Max(minNetClearance, 1.98f);
                     float saferFlightTime = Mathf.Max(flightTime, 1.38f);
 
                     velocity = shuttle.SolveLaunchVelocity(
                         shuttlePos,
-                        saferTarget,
+                        saferTargetWorld,
                         saferFlightTime,
                         saferClearance,
                         shotPowerMultiplier,
                         windCompensationRatio: 1.0f);
-                    targetX = saferTarget.x;
+                    targetX = saferTargetLocal.x;
                 }
             }
 
@@ -741,16 +764,17 @@ namespace BadmintonGame.AI
         private void MoveToward(Vector3 worldTarget, float customSpeed = -1f)
         {
             float speed = customSpeed > 0f ? customSpeed : moveSpeed;
-            Vector3 clamped = new Vector3(
-                Mathf.Clamp(worldTarget.x, -3.35f, 3.35f),
+            Vector3 localTarget = CourtDimensions.WorldToCourtPoint(worldTarget);
+            Vector3 localClamped = new Vector3(
+                Mathf.Clamp(localTarget.x, -3.35f, 3.35f),
                 0f,
-                Mathf.Clamp(worldTarget.z, 0.68f, 7.15f)
+                Mathf.Clamp(localTarget.z, 0.68f, 7.15f)
             );
 
-            Vector3 current = transform.position;
-            Vector3 next = Vector3.MoveTowards(current, clamped, speed * Time.deltaTime);
-            next.y = 0f;
-            transform.position = next;
+            Vector3 localCurrent = CourtDimensions.WorldToCourtPoint(transform.position);
+            Vector3 nextLocal = Vector3.MoveTowards(localCurrent, localClamped, speed * Time.deltaTime);
+            nextLocal.y = 0f;
+            transform.position = CourtDimensions.CourtToWorldPoint(nextLocal);
         }
     }
 }

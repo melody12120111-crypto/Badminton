@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using BadmintonGame.Environment;
 using BadmintonGame.Physics;
 
 namespace BadmintonGame.Weather
@@ -24,7 +25,7 @@ namespace BadmintonGame.Weather
         [Header("Data Source Configuration")]
         [SerializeField] private WeatherSourceMode sourceMode = WeatherSourceMode.TainanHistoricalJson;
         [SerializeField] private WeatherMode initialWeatherMode = WeatherMode.SunnyBreezy;
-        [SerializeField] private string cwaStationId = "467410";
+        [SerializeField] private string cwaStationId = "C0C480";
         [SerializeField] private float autoRefreshIntervalSeconds = 120f;
         [SerializeField] private bool allowF1MockCycle = true;
 
@@ -87,6 +88,10 @@ namespace BadmintonGame.Weather
             if (shuttlecockPhysics == null)
             {
                 shuttlecockPhysics = FindAnyObjectByType<ShuttlecockPhysics>();
+            }
+            if (windDirectionIndicator != null)
+            {
+                windDirectionIndicator.position = CourtDimensions.CourtToWorldPoint(new Vector3(-3.65f, 1.95f, 0f));
             }
             RefreshWeatherNow();
         }
@@ -170,8 +175,8 @@ namespace BadmintonGame.Weather
                 // Synchronous, 100% offline load for instant lag-free F1 toggling during rallies
                 currentWeather = tainanHistoricalProvider.LoadModeSynchronously(tainanHistoricalProvider.CurrentMode);
                 lastStatusNote = currentWeather.hasOfficialMeasurements
-                    ? "臺南氣象站 (467410) 官方歷史觀測資料（離線 JSON）"
-                    : "尚未匯入官方歷史資料（請填入 CWA API 授權碼或匯入 CODiS CSV）";
+                    ? $"{currentWeather.locationName} ({currentWeather.stationId}) 官方歷史觀測資料（離線 JSON）"
+                    : "尚未匯入桃園官方歷史資料（請於 BadmintonGame > Weather 填入 CWA 授權碼或匯入桃園/新屋 CODiS CSV）";
                 ApplyWeatherToPhysicsAndVisuals();
                 return;
             }
@@ -228,8 +233,9 @@ namespace BadmintonGame.Weather
 
         private void ApplyWeatherToPhysicsAndVisuals()
         {
+            float effectiveAzimuth = Mathf.Repeat(courtForwardAzimuthDegrees - CourtDimensions.CourtRotation.eulerAngles.y, 360f);
             ShuttlecockEnvironmentParams env = currentWeather.ToShuttlecockEnvironmentParams(
-                courtForwardAzimuthDegrees,
+                effectiveAzimuth,
                 windEffectScale,
                 maxPlayableWindMps);
 
@@ -240,6 +246,7 @@ namespace BadmintonGame.Weather
 
             if (windDirectionIndicator != null)
             {
+                windDirectionIndicator.position = CourtDimensions.CourtToWorldPoint(new Vector3(-3.65f, 1.95f, 0f));
                 Vector3 wind = env.windVelocityWorld;
                 if (wind.sqrMagnitude > 0.001f)
                 {

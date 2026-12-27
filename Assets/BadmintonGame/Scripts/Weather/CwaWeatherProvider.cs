@@ -84,7 +84,7 @@ namespace BadmintonGame.Weather
             string stationId = string.IsNullOrEmpty(locationOrStationId) ? defaultStation : locationOrStationId;
             if (string.IsNullOrEmpty(stationId))
             {
-                stationId = "467410"; // 預設臺南氣象站
+                stationId = "C0C480"; // 預設桃園區自動氣象站（桃園站）
             }
 
             string url = $"{BaseEndpoint}?Authorization={UnityWebRequest.EscapeURL(apiKey)}&StationId={UnityWebRequest.EscapeURL(stationId)}";
@@ -113,7 +113,7 @@ namespace BadmintonGame.Weather
 
         private static string LoadAuthorizationKey(out string defaultStationId)
         {
-            defaultStationId = "467410";
+            defaultStationId = "C0C480";
 
             string envKey = System.Environment.GetEnvironmentVariable("CWA_API_KEY");
             if (!string.IsNullOrEmpty(envKey))

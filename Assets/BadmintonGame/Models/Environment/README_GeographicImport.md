@@ -1,13 +1,19 @@
-# 第四階段：替換真實地理場景指南
+# 桃園市桃園區介壽公園 · 真實 3D 戶外羽球場整合說明
 
-目前 `BadmintonCourt.prefab` 已將 **場地視覺模型** 與 **遊戲物理/規則邊界** 完全分離：
-- `VisualEnvironmentRoot`：暫時戶外草地、球場、線條與球網外觀。
-- `RealGeographicEnvironmentRoot`：未來合法授權 Google Maps 地理資料 / GIS 3D 模型的預留容器。
-- `LogicCollidersRoot`：獨立的地面與球網碰撞器（搭配 `CourtDimensions` 的數學邊界判定）。
+本專案已整合既有 **Cesium for Unity + Google Photorealistic 3D Tiles** 桃園介壽公園真實立體環境，並維持遊戲物理與視覺完全分離：
 
-## 替換步驟（不需修改任何遊戲邏輯）
-1. 將合法授權的戶外場景模型匯入本資料夾 `Assets/BadmintonGame/Models/Environment/`。
-2. 在場景中展開 `BadmintonCourt` → `RealGeographicEnvironmentRoot`，將真實地理場景拖入並對齊球場中心點 `(0, 0, 0)`、讓球網沿著 `X` 軸（`Z = 0`）。
-3. 在 `BadmintonCourt` 的 `GeographicCourtAligner` 元件上：
-   - 勾選 `Use Real Geographic Scene`（會自動關閉暫時外觀並顯示真實地理場景）。
-   - 設定 `Court Forward Azimuth Degrees`（球場 `+Z` 方向在真實世界中的羅盤方位角，`0` = 正北、`90` = 正東），系統會自動將中央氣象署風向精準轉換成球場內的側風/順逆風！
+- **`VisualEnvironmentRoot`**：原本的 60×60m 暫時草地與場地（已關閉，避免遮擋 Game 視窗中的真實 Google 3D Tiles 公園、建築、道路與樹木）。
+- **`RealGeographicEnvironmentRoot/JieshouCourtIntegration`**：
+  - 貼地戶外壓克力球場與混凝土收邊基座（向下延伸 35cm 防浮空與防缺角），可於對齊工具切換為 `IntegratedOutdoorPad`（融入式戶外壓克力球場）或 `LinesAndNetOnly`（直接於 Google 3D 地表覆蓋標準 BWF 白線與球網）。
+  - **零虛構公園、零虛構建物**：周圍建築、街道與樹木完全由已載入的 Google Photorealistic 3D Tiles 呈現，並維持圖資來源標示（`showCreditsOnScreen = true`）。
+- **`JieshouParkCesiumAligner`**（掛載於 `BadmintonCourt`）：
+  - 以 **雙精度 (`double`)** 控制既有 `CesiumGeoreference` 經緯度、橢球高度與方位角，遊戲核心世界（球場、碰撞器、角色、AI、球網）一律鎖定在 Unity `(0, 0, 0)`。
+  - 自動將球場 `+Z` 羅盤方位角同步至 `WeatherManager`，使風向與真實公園方向一致。
+  - 關閉 3D Tiles 碰撞網格（`createPhysicsMeshes = false`），並開啟 `ignoreKhrMaterialsUnlit = true` 以融入 HDRP 日照與陰雨天氣。
+- **`LogicCollidersRoot`**：原有地面與球網物理碰撞器與 `CourtDimensions` 判定完全保留。
+
+## Unity 選單操作
+1. **`BadmintonGame → 6B. Integrate Taoyuan Jieshou Park Real Court (Backup & Apply)`**：自動備份目前場景至專案根目錄 `Backups/` 後，無破壞整合至目前開啟的 `OutdoorBadminton` 場景（保留現有 Cesium 設定與 Token）。
+2. **`BadmintonGame → 7. Open Jieshou Park Court Alignment Tool`**：開啟雙精度對齊微調視窗，支援前後左右（0.05m～5m）、高度（0.02m～2m）、旋轉（0.25°～15°）、Google 3D Tiles 真實地面高度採樣、SSE 清晰度調整與外觀模式切換。
+3. **`BadmintonGame → Weather → 1. Fetch Taoyuan (467050) Historical Data from CWA API`** / **`2A/2B. Import CODiS CSV`**：匯入桃園官方氣象站（新屋 `467050`／桃園 `C0C480`）歷史觀測資料至 `taoyuan_sunny_breezy.json` 與 `taoyuan_overcast_drizzle.json`（絕不捏造官方數值）。
+4. **`BadmintonGame → 5. Run Gameplay Verification (Play Mode)`**：自動執行完整 Play Mode 驗證（包含真實場景整合、雨天非全黑檢查、物理、AI 對打、音訊與計分）。

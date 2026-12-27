@@ -1,0 +1,42 @@
+newmtl Cork
+Kd 0.94 0.91 0.83
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+
+newmtl Band
+Kd 0.12 0.16 0.13
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+
+newmtl Shaft
+Kd 0.89 0.86 0.76
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+
+newmtl Feather
+Kd 0.97 0.96 0.91
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+
+newmtl Barb
+Kd 0.87 0.85 0.79
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+
+newmtl Thread
+Kd 0.83 0.81 0.73
+Ka 0.1 0.1 0.1
+Ks 0.05 0.05 0.05
+Ns 12
+illum 2
+

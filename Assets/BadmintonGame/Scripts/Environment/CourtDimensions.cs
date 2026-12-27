@@ -4,25 +4,27 @@ namespace BadmintonGame.Environment
 {
     public enum CourtSide
     {
-        Player = 0, // Z < 0
-        AI = 1      // Z > 0
+        Player = 0, // Local Z < 0
+        AI = 1      // Local Z > 0
     }
 
     /// <summary>
-    /// Standard BWF badminton court dimensions and pure geometric boundary checks.
-    /// Kept independent from visual meshes so temporary scenes can be swapped for real geographic models.
+    /// Standard BWF badminton court dimensions, pure geometric boundary checks, and
+    /// unified Court Coordinate Frame conversion helpers.
+    /// All gameplay logic converts through the active court's world Origin &amp; Rotation
+    /// (registered by CourtEnvironmentRoot) instead of hardcoding world (0, 0, 0).
     /// </summary>
     public static class CourtDimensions
     {
-        // Full court length along Z: 13.40m (-6.70 to +6.70)
+        // Full court length along local Z: 13.40m (-6.70 to +6.70)
         public const float CourtLength = 13.40f;
         public const float HalfLength = CourtLength * 0.5f; // 6.70m
 
-        // Full doubles width along X: 6.10m (-3.05 to +3.05)
+        // Full doubles width along local X: 6.10m (-3.05 to +3.05)
         public const float DoublesWidth = 6.10f;
         public const float HalfDoublesWidth = DoublesWidth * 0.5f; // 3.05m
 
-        // Singles width along X: 5.18m (-2.59 to +2.59)
+        // Singles width along local X: 5.18m (-2.59 to +2.59)
         public const float SinglesWidth = 5.18f;
         public const float HalfSinglesWidth = SinglesWidth * 0.5f; // 2.59m
 
@@ -31,43 +33,157 @@ namespace BadmintonGame.Environment
         public const float DoublesLongServiceLineZ = 5.94f; // 0.76m inside back line
         public const float LineWidth = 0.04f;
 
-        // Net dimensions at Z = 0
+        // Net dimensions at local Z = 0
         public const float NetHeightCenter = 1.524f;
         public const float NetHeightPost = 1.55f;
         public const float NetBottomHeight = 0.76f;
         public const float NetTapeHeight = 0.075f;
         public const float NetPostOffsetX = HalfDoublesWidth; // 3.05m
 
-        public static float GetNetHeightAtX(float x)
+        private static Vector3 courtOrigin = Vector3.zero;
+        private static Quaternion courtRotation = Quaternion.identity;
+        private static Quaternion inverseCourtRotation = Quaternion.identity;
+        private static bool courtFrameInitialized;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticsOnLoad()
         {
-            float t = Mathf.Clamp01(Mathf.Abs(x) / HalfDoublesWidth);
+            ResetCourtFrameToIdentity();
+        }
+
+        public static void ResetCourtFrameToIdentity()
+        {
+            courtOrigin = Vector3.zero;
+            courtRotation = Quaternion.identity;
+            inverseCourtRotation = Quaternion.identity;
+            courtFrameInitialized = false;
+        }
+
+        public static void SetCourtFrame(Vector3 worldOrigin, Quaternion worldRotation)
+        {
+            Vector3 flatForward = worldRotation * Vector3.forward;
+            flatForward.y = 0f;
+            courtRotation = flatForward.sqrMagnitude > 1e-6f
+                ? Quaternion.LookRotation(flatForward.normalized, Vector3.up)
+                : Quaternion.identity;
+            inverseCourtRotation = Quaternion.Inverse(courtRotation);
+            courtOrigin = worldOrigin;
+            courtFrameInitialized = true;
+        }
+
+        public static void EnsureCourtFrameInitialized()
+        {
+            if (courtFrameInitialized && Application.isPlaying)
+            {
+                return;
+            }
+
+            CourtEnvironmentRoot root = Object.FindAnyObjectByType<CourtEnvironmentRoot>();
+            if (root != null)
+            {
+                root.RegisterCourtFrame();
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                courtFrameInitialized = true;
+            }
+        }
+
+        public static Vector3 CourtOrigin
+        {
+            get
+            {
+                EnsureCourtFrameInitialized();
+                return courtOrigin;
+            }
+        }
+
+        public static Quaternion CourtRotation
+        {
+            get
+            {
+                EnsureCourtFrameInitialized();
+                return courtRotation;
+            }
+        }
+
+        public static Vector3 CourtForward => CourtRotation * Vector3.forward;
+        public static Vector3 CourtRight => CourtRotation * Vector3.right;
+        public static Vector3 CourtUp => Vector3.up;
+        public static float CourtFloorY => CourtOrigin.y;
+
+        public static Vector3 CourtToWorldPoint(Vector3 courtLocalPoint)
+        {
+            EnsureCourtFrameInitialized();
+            return courtOrigin + (courtRotation * courtLocalPoint);
+        }
+
+        public static Vector3 WorldToCourtPoint(Vector3 worldPoint)
+        {
+            EnsureCourtFrameInitialized();
+            return inverseCourtRotation * (worldPoint - courtOrigin);
+        }
+
+        public static Vector3 CourtToWorldDirection(Vector3 courtLocalDirection)
+        {
+            EnsureCourtFrameInitialized();
+            return courtRotation * courtLocalDirection;
+        }
+
+        public static Vector3 WorldToCourtDirection(Vector3 worldDirection)
+        {
+            EnsureCourtFrameInitialized();
+            return inverseCourtRotation * worldDirection;
+        }
+
+        public static Quaternion CourtToWorldRotation(Quaternion courtLocalRotation)
+        {
+            EnsureCourtFrameInitialized();
+            return courtRotation * courtLocalRotation;
+        }
+
+        public static Plane GetCourtFloorPlane()
+        {
+            return new Plane(Vector3.up, CourtOrigin);
+        }
+
+        public static Quaternion GetSideFacingRotation(CourtSide side)
+        {
+            Vector3 forward = side == CourtSide.Player ? CourtForward : -CourtForward;
+            return Quaternion.LookRotation(forward, Vector3.up);
+        }
+
+        public static float GetNetHeightAtX(float localX)
+        {
+            float t = Mathf.Clamp01(Mathf.Abs(localX) / HalfDoublesWidth);
             return Mathf.Lerp(NetHeightCenter, NetHeightPost, t * t);
         }
 
-        public static CourtSide GetSideOfPoint(Vector3 point)
+        // --- Pure Court-Local Space Geometry ---
+
+        public static CourtSide GetSideOfLocalPoint(Vector3 localPoint)
         {
-            return point.z < 0f ? CourtSide.Player : CourtSide.AI;
+            return localPoint.z < 0f ? CourtSide.Player : CourtSide.AI;
         }
 
-        public static bool IsPointInCourt(Vector3 point, bool singlesOnly = true, float lineTolerance = 0.02f)
+        public static bool IsLocalPointInCourt(Vector3 localPoint, bool singlesOnly = true, float lineTolerance = 0.02f)
         {
             float halfW = (singlesOnly ? HalfSinglesWidth : HalfDoublesWidth) + lineTolerance;
             float halfL = HalfLength + lineTolerance;
-            return Mathf.Abs(point.x) <= halfW && Mathf.Abs(point.z) <= halfL;
+            return Mathf.Abs(localPoint.x) <= halfW && Mathf.Abs(localPoint.z) <= halfL;
         }
 
-        /// <summary>
-        /// Checks whether a serve landing point falls inside the target diagonal service box.
-        /// For server on Player side (Z < 0):
-        ///   - Right service box (even score) targets AI's right box (looking from AI: X < 0; from Player: X > 0).
-        /// Wait: standard rule:
-        ///   Server standing on their right court serves diagonally to receiver's right court.
-        ///   Facing +Z (Player): Player's right is +X, AI's right (facing -Z) is -X.
-        /// </summary>
-        public static bool IsInServiceBox(Vector3 landingPoint, CourtSide serverSide, bool serverInRightBox, bool singlesOnly = true, float lineTolerance = 0.02f)
+        public static bool IsLocalInServiceBox(
+            Vector3 localLandingPoint,
+            CourtSide serverSide,
+            bool serverInRightBox,
+            bool singlesOnly = true,
+            float lineTolerance = 0.02f)
         {
-            float absZ = Mathf.Abs(landingPoint.z);
-            bool onOpponentSide = serverSide == CourtSide.Player ? landingPoint.z > 0f : landingPoint.z < 0f;
+            float absZ = Mathf.Abs(localLandingPoint.z);
+            bool onOpponentSide = serverSide == CourtSide.Player ? localLandingPoint.z > 0f : localLandingPoint.z < 0f;
             if (!onOpponentSide)
             {
                 return false;
@@ -80,28 +196,65 @@ namespace BadmintonGame.Environment
             }
 
             float maxX = (singlesOnly ? HalfSinglesWidth : HalfDoublesWidth) + lineTolerance;
-            if (Mathf.Abs(landingPoint.x) > maxX)
+            if (Mathf.Abs(localLandingPoint.x) > maxX)
             {
                 return false;
             }
 
-            // Player facing +Z: right box is X > 0. Diagonal target on AI side is X < 0.
-            // AI facing -Z: right box is X < 0. Diagonal target on Player side is X > 0.
+            // Player facing +Z: right box is local X > 0. Diagonal target on AI side is local X < 0.
+            // AI facing -Z: right box is local X < 0. Diagonal target on Player side is local X > 0.
             bool expectPositiveX = (serverSide == CourtSide.Player) ? !serverInRightBox : serverInRightBox;
-            return expectPositiveX ? landingPoint.x >= -lineTolerance : landingPoint.x <= lineTolerance;
+            return expectPositiveX ? localLandingPoint.x >= -lineTolerance : localLandingPoint.x <= lineTolerance;
         }
 
-        public static Vector3 GetServeStandPosition(CourtSide side, bool rightBox)
+        public static Vector3 GetServeStandLocalPosition(CourtSide side, bool rightBox)
         {
             float xSign = (side == CourtSide.Player) ? (rightBox ? 1f : -1f) : (rightBox ? -1f : 1f);
             float zSign = (side == CourtSide.Player) ? -1f : 1f;
             return new Vector3(xSign * 1.15f, 0f, zSign * 2.85f);
         }
 
-        public static Vector3 GetReadyPosition(CourtSide side)
+        public static Vector3 GetReadyLocalPosition(CourtSide side)
         {
             float zSign = (side == CourtSide.Player) ? -1f : 1f;
             return new Vector3(0f, 0f, zSign * 3.60f);
+        }
+
+        // --- World-Space Helpers (Automatically Transformed Through Active Court Frame) ---
+
+        public static CourtSide GetSideOfPoint(Vector3 worldPoint)
+        {
+            return GetSideOfLocalPoint(WorldToCourtPoint(worldPoint));
+        }
+
+        public static bool IsPointInCourt(Vector3 worldPoint, bool singlesOnly = true, float lineTolerance = 0.02f)
+        {
+            return IsLocalPointInCourt(WorldToCourtPoint(worldPoint), singlesOnly, lineTolerance);
+        }
+
+        public static bool IsInServiceBox(
+            Vector3 worldLandingPoint,
+            CourtSide serverSide,
+            bool serverInRightBox,
+            bool singlesOnly = true,
+            float lineTolerance = 0.02f)
+        {
+            return IsLocalInServiceBox(
+                WorldToCourtPoint(worldLandingPoint),
+                serverSide,
+                serverInRightBox,
+                singlesOnly,
+                lineTolerance);
+        }
+
+        public static Vector3 GetServeStandPosition(CourtSide side, bool rightBox)
+        {
+            return CourtToWorldPoint(GetServeStandLocalPosition(side, rightBox));
+        }
+
+        public static Vector3 GetReadyPosition(CourtSide side)
+        {
+            return CourtToWorldPoint(GetReadyLocalPosition(side));
         }
     }
 }

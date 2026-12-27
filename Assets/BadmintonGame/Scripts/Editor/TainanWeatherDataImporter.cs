@@ -19,12 +19,12 @@ namespace BadmintonGame.Editor
     /// </summary>
     public static class TainanWeatherDataImporter
     {
-        private const string StationId = "467410";
-        private const string StationName = "臺南氣象站";
+        private const string StationId = "467050";
+        private const string StationName = "桃園新屋氣象站";
         private const string WeatherDataFolder = "Assets/BadmintonGame/WeatherData";
         private const string SecretsRelativePath = WeatherDataFolder + "/Secrets/CwaApiSecrets.json";
-        private const string SunnyJsonPath = WeatherDataFolder + "/" + TainanHistoricalWeatherProvider.SunnyFileName;
-        private const string DrizzleJsonPath = WeatherDataFolder + "/" + TainanHistoricalWeatherProvider.OvercastDrizzleFileName;
+        private const string SunnyJsonPath = WeatherDataFolder + "/" + TainanHistoricalWeatherProvider.TaoyuanSunnyFileName;
+        private const string DrizzleJsonPath = WeatherDataFolder + "/" + TainanHistoricalWeatherProvider.TaoyuanOvercastDrizzleFileName;
 
         // CWA OpenData 30-day ground station hourly observations
         private const string Cwa30DayHourlyEndpoint = "https://opendata.cwa.gov.tw/api/v1/rest/datastore/C-B0024-001";
@@ -51,7 +51,7 @@ namespace BadmintonGame.Editor
             public string defaultLocationName = "臺南氣象站";
         }
 
-        [MenuItem("BadmintonGame/Weather/1. Fetch Tainan (467410) Historical Data from CWA API", false, 20)]
+        [MenuItem("BadmintonGame/Weather/1. Fetch Taoyuan (467050) Historical Data from CWA API", false, 20)]
         public static void FetchFromCwaApi()
         {
             string apiKey = ReadLocalApiKey();
@@ -236,9 +236,9 @@ namespace BadmintonGame.Editor
                 windDirectionDegrees = obs.windDirection,
                 rainfallMmPerHr = obs.precipitation,
                 weatherDescription = mode == WeatherMode.SunnyBreezy
-                    ? "臺南氣象站官方白天晴天微風觀測紀錄"
-                    : "臺南氣象站官方白天陰天毛毛雨觀測紀錄",
-                note = "此檔案由中央氣象署 (CWA) 臺南氣象站 (467410) 官方歷史觀測資料匯入，供遊戲離線讀取。"
+                    ? "桃園氣象站官方白天晴天微風觀測紀錄"
+                    : "桃園氣象站官方白天陰天毛毛雨觀測紀錄",
+                note = "此檔案由中央氣象署 (CWA) 桃園氣象站 (467050 / C0C480) 官方歷史觀測資料匯入，供遊戲離線讀取。"
             };
 
             string fullPath = Path.GetFullPath(assetPath);

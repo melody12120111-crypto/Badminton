@@ -80,7 +80,7 @@ namespace BadmintonGame.Environment
                 InitializeVisuals();
             }
 
-            Vector3 basePos = new Vector3(landingPos.x, 0.018f, landingPos.z);
+            Vector3 basePos = new Vector3(landingPos.x, CourtDimensions.CourtFloorY + 0.018f, landingPos.z);
             transform.position = basePos;
 
             Color primaryColor = !isInBounds

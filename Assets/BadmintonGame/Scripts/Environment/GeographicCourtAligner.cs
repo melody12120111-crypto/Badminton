@@ -20,6 +20,37 @@ namespace BadmintonGame.Environment
 
         private CourtEnvironmentRoot environmentRoot;
 
+        public float CourtForwardAzimuthDegrees => courtForwardAzimuthDegrees;
+        public bool UseRealGeographicScene => useRealGeographicScene;
+
+        public void SetCourtForwardAzimuth(float azimuthDegrees)
+        {
+            courtForwardAzimuthDegrees = Mathf.Repeat(azimuthDegrees, 360f);
+            if (weatherManager == null)
+            {
+                weatherManager = FindAnyObjectByType<WeatherManager>();
+            }
+            if (weatherManager != null)
+            {
+                weatherManager.SetCourtForwardAzimuth(courtForwardAzimuthDegrees);
+            }
+        }
+
+        public void ConfigureGeographicMode(bool useRealScene, float azimuthDegrees, WeatherManager weather = null)
+        {
+            useRealGeographicScene = useRealScene;
+            courtForwardAzimuthDegrees = Mathf.Repeat(azimuthDegrees, 360f);
+            if (weather != null)
+            {
+                weatherManager = weather;
+            }
+            if (environmentRoot == null)
+            {
+                environmentRoot = GetComponent<CourtEnvironmentRoot>();
+            }
+            ApplyConfiguration();
+        }
+
         private void Awake()
         {
             environmentRoot = GetComponent<CourtEnvironmentRoot>();

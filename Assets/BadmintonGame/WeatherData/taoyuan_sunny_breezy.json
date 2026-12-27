@@ -1,0 +1,18 @@
+{
+  "weatherMode": "SunnyBreezy",
+  "weatherModeLabel": "晴天微風",
+  "stationId": "467050",
+  "stationName": "桃園新屋氣象站（鄰近桃園區）",
+  "isOfficialDataLoaded": false,
+  "dataSource": "交通部中央氣象署 (CWA) 歷史觀測資料（待匯入）",
+  "datasetId": "",
+  "observationDate": "待匯入官方日期",
+  "observationTime": "--:--",
+  "temperatureCelsius": -999.0,
+  "humidityPercent": -999.0,
+  "windSpeedMps": -999.0,
+  "windDirectionDegrees": -999.0,
+  "rainfallMmPerHr": -999.0,
+  "weatherDescription": "晴天微風（待匯入桃園氣象站 467050 / C0C480 官方歷史觀測紀錄）",
+  "note": "不得捏造官方觀測數據。請透過 Unity 選單 BadmintonGame > Weather 填入本機 CWA API 授權碼抓取桃園官方觀測資料，或匯入自 codis.cwa.gov.tw 下載的桃園站 (C0C480)／新屋站 (467050) 逐時 CSV 報表。"
+}

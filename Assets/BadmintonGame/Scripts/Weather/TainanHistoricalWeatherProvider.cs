@@ -73,15 +73,19 @@ namespace BadmintonGame.Weather
     }
 
     /// <summary>
-    /// Fully offline weather provider reading Tainan Station (467410) historical JSON files
-    /// from Assets/BadmintonGame/WeatherData/ (with StreamingAssets & TextAsset fallbacks for builds).
+    /// Fully offline weather provider reading official CWA historical JSON files
+    /// from Assets/BadmintonGame/WeatherData/ (prioritizing Taoyuan station JSON files
+    /// taoyuan_sunny_breezy.json / taoyuan_overcast_drizzle.json, with fallback to legacy Tainan JSON
+    /// and StreamingAssets / TextAsset for builds). Never fabricates official observations.
     /// </summary>
     public class TainanHistoricalWeatherProvider : IWeatherProvider
     {
+        public const string TaoyuanSunnyFileName = "taoyuan_sunny_breezy.json";
+        public const string TaoyuanOvercastDrizzleFileName = "taoyuan_overcast_drizzle.json";
         public const string SunnyFileName = "tainan_sunny_breezy.json";
         public const string OvercastDrizzleFileName = "tainan_overcast_drizzle.json";
 
-        public string ProviderName => "臺南氣象站 (467410) 離線歷史 JSON";
+        public string ProviderName => "桃園氣象站 (C0C480 / 467050) 離線歷史 JSON";
         public bool IsSimulated => false;
 
         private WeatherMode currentMode = WeatherMode.SunnyBreezy;
@@ -112,10 +116,12 @@ namespace BadmintonGame.Weather
         public WeatherData LoadModeSynchronously(WeatherMode mode)
         {
             currentMode = mode;
-            string fileName = mode == WeatherMode.SunnyBreezy ? SunnyFileName : OvercastDrizzleFileName;
+            string taoyuanFileName = mode == WeatherMode.SunnyBreezy ? TaoyuanSunnyFileName : TaoyuanOvercastDrizzleFileName;
+            string legacyFileName = mode == WeatherMode.SunnyBreezy ? SunnyFileName : OvercastDrizzleFileName;
             TextAsset fallbackAsset = mode == WeatherMode.SunnyBreezy ? sunnyFallbackAsset : drizzleFallbackAsset;
 
-            string rawJson = ReadOfflineJson(fileName, fallbackAsset);
+            // Prefer official Taoyuan historical JSON first; never fabricate official measurements
+            string rawJson = ReadOfflineJson(taoyuanFileName, null);
             if (!string.IsNullOrEmpty(rawJson))
             {
                 try
@@ -128,7 +134,24 @@ namespace BadmintonGame.Weather
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[TainanHistoricalWeatherProvider] 解析 {fileName} 失敗：{ex.Message}");
+                    Debug.LogWarning($"[HistoricalWeatherProvider] 解析 {taoyuanFileName} 失敗：{ex.Message}");
+                }
+            }
+
+            string legacyJson = ReadOfflineJson(legacyFileName, fallbackAsset);
+            if (!string.IsNullOrEmpty(legacyJson))
+            {
+                try
+                {
+                    TainanHistoricalWeatherRecord record = JsonUtility.FromJson<TainanHistoricalWeatherRecord>(legacyJson);
+                    if (record != null)
+                    {
+                        return record.ToWeatherData(mode);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[HistoricalWeatherProvider] 解析 {legacyFileName} 失敗：{ex.Message}");
                 }
             }
 
@@ -137,8 +160,8 @@ namespace BadmintonGame.Weather
             {
                 weatherMode = mode.ToString(),
                 weatherModeLabel = mode == WeatherMode.SunnyBreezy ? "晴天微風" : "陰天毛毛雨",
-                stationId = "467410",
-                stationName = "臺南氣象站",
+                stationId = "467050",
+                stationName = "桃園新屋氣象站（鄰近桃園區）",
                 isOfficialDataLoaded = false,
                 observationDate = "待匯入官方日期",
                 observationTime = "--:--",

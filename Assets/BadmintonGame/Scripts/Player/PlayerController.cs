@@ -95,11 +95,12 @@ namespace BadmintonGame.Player
 
         public void SetAimGroundPosition(Vector3 worldGroundPos)
         {
-            worldGroundPos.y = 0f;
-            currentAimGroundPos = worldGroundPos;
+            Vector3 localAim = CourtDimensions.WorldToCourtPoint(worldGroundPos);
+            localAim.y = 0f;
+            currentAimGroundPos = CourtDimensions.CourtToWorldPoint(localAim);
             if (aimMarker != null)
             {
-                aimMarker.position = new Vector3(currentAimGroundPos.x, 0.02f, currentAimGroundPos.z);
+                aimMarker.position = CourtDimensions.CourtToWorldPoint(new Vector3(localAim.x, 0.02f, localAim.z));
             }
         }
 
@@ -108,6 +109,12 @@ namespace BadmintonGame.Player
             if (mainCamera == null)
             {
                 mainCamera = Camera.main;
+            }
+
+            currentAimGroundPos = CourtDimensions.CourtToWorldPoint(new Vector3(0f, 0f, 4.5f));
+            if (aimMarker != null)
+            {
+                aimMarker.position = CourtDimensions.CourtToWorldPoint(new Vector3(0f, 0.02f, 4.5f));
             }
         }
 
@@ -168,7 +175,9 @@ namespace BadmintonGame.Player
             }
 
             // Shift sprint removed: Shift is dedicated to Smash while player moves freely with WASD
-            Vector3 pos = transform.position + new Vector3(moveInput.x, 0f, moveInput.y) * (moveSpeed * Time.deltaTime);
+            // All player movement & clamping runs in the active court's local coordinate frame
+            Vector3 localPos = CourtDimensions.WorldToCourtPoint(transform.position);
+            localPos += new Vector3(moveInput.x, 0f, moveInput.y) * (moveSpeed * Time.deltaTime);
 
             float allowedMaxZ = maxZ;
             if (gameManager.CurrentPhase == MatchPhase.Serving)
@@ -177,10 +186,10 @@ namespace BadmintonGame.Player
                 allowedMaxZ = -CourtDimensions.ShortServiceLineZ - 0.15f;
             }
 
-            pos.x = Mathf.Clamp(pos.x, -maxX, maxX);
-            pos.z = Mathf.Clamp(pos.z, minZ, allowedMaxZ);
-            pos.y = 0f;
-            transform.position = pos;
+            localPos.x = Mathf.Clamp(localPos.x, -maxX, maxX);
+            localPos.z = Mathf.Clamp(localPos.z, minZ, allowedMaxZ);
+            localPos.y = 0f;
+            transform.position = CourtDimensions.CourtToWorldPoint(localPos);
         }
 
         private void SyncHeldServeShuttle()
@@ -193,7 +202,7 @@ namespace BadmintonGame.Player
                 return;
             }
 
-            gameManager.Shuttlecock.HoldAtPosition(racketController.ServeAnchor.position, Vector3.forward);
+            gameManager.Shuttlecock.HoldAtPosition(racketController.ServeAnchor.position, CourtDimensions.CourtForward);
         }
 
         private void UpdateMouseAim()
@@ -215,20 +224,21 @@ namespace BadmintonGame.Player
 
             Vector2 screenPos = mouse.position.ReadValue();
             Ray ray = mainCamera.ScreenPointToRay(screenPos);
-            Plane courtPlane = new Plane(Vector3.up, Vector3.zero);
+            Plane courtPlane = CourtDimensions.GetCourtFloorPlane();
 
             if (courtPlane.Raycast(ray, out float enter))
             {
-                Vector3 hit = ray.GetPoint(enter);
-                hit.x = Mathf.Clamp(hit.x, -CourtDimensions.HalfSinglesWidth - 0.35f, CourtDimensions.HalfSinglesWidth + 0.35f);
-                hit.z = Mathf.Clamp(hit.z, 0.55f, CourtDimensions.HalfLength + 0.35f);
-                hit.y = 0f;
-                currentAimGroundPos = hit;
+                Vector3 localHit = CourtDimensions.WorldToCourtPoint(ray.GetPoint(enter));
+                localHit.x = Mathf.Clamp(localHit.x, -CourtDimensions.HalfSinglesWidth - 0.35f, CourtDimensions.HalfSinglesWidth + 0.35f);
+                localHit.z = Mathf.Clamp(localHit.z, 0.55f, CourtDimensions.HalfLength + 0.35f);
+                localHit.y = 0f;
+                currentAimGroundPos = CourtDimensions.CourtToWorldPoint(localHit);
             }
 
             if (aimMarker != null)
             {
-                aimMarker.position = new Vector3(currentAimGroundPos.x, 0.02f, currentAimGroundPos.z);
+                Vector3 localAim = CourtDimensions.WorldToCourtPoint(currentAimGroundPos);
+                aimMarker.position = CourtDimensions.CourtToWorldPoint(new Vector3(localAim.x, 0.02f, localAim.z));
             }
         }
 
@@ -255,18 +265,19 @@ namespace BadmintonGame.Player
                 return false;
             }
 
-            Vector3 shuttlePos = shuttle.transform.position;
-            if (shuttlePos.z > smashMaxShuttleZ)
+            Vector3 shuttleLocal = CourtDimensions.WorldToCourtPoint(shuttle.transform.position);
+            if (shuttleLocal.z > smashMaxShuttleZ)
             {
                 return false;
             }
 
-            if (shuttlePos.y < smashMinHeight || shuttlePos.y > smashMaxHeight)
+            if (shuttleLocal.y < smashMinHeight || shuttleLocal.y > smashMaxHeight)
             {
                 return false;
             }
 
-            Vector2 flatDelta = new Vector2(shuttlePos.x - transform.position.x, shuttlePos.z - transform.position.z);
+            Vector3 playerLocal = CourtDimensions.WorldToCourtPoint(transform.position);
+            Vector2 flatDelta = new Vector2(shuttleLocal.x - playerLocal.x, shuttleLocal.z - playerLocal.z);
             return flatDelta.magnitude <= smashHitRadiusHorizontal;
         }
 
@@ -369,22 +380,25 @@ namespace BadmintonGame.Player
             bool rightBox = gameManager.Score.IsServerOnRightBox;
             float diagonalSign = rightBox ? -1f : 1f;
 
-            Vector3 target = currentAimGroundPos;
+            Vector3 localTarget = CourtDimensions.WorldToCourtPoint(currentAimGroundPos);
             if (shortServe)
             {
-                target = new Vector3(diagonalSign * 1.15f, 0f, CourtDimensions.ShortServiceLineZ + 0.85f);
+                localTarget = new Vector3(diagonalSign * 1.15f, 0f, CourtDimensions.ShortServiceLineZ + 0.85f);
             }
             else if (assistLegalServeBox)
             {
-                float absX = Mathf.Clamp(Mathf.Abs(target.x), 0.55f, CourtDimensions.HalfSinglesWidth - 0.40f);
-                target.x = diagonalSign * absX;
-                target.z = Mathf.Clamp(target.z, CourtDimensions.ShortServiceLineZ + 0.65f, CourtDimensions.HalfLength - 0.65f);
+                float absX = Mathf.Clamp(Mathf.Abs(localTarget.x), 0.55f, CourtDimensions.HalfSinglesWidth - 0.40f);
+                localTarget.x = diagonalSign * absX;
+                localTarget.z = Mathf.Clamp(localTarget.z, CourtDimensions.ShortServiceLineZ + 0.65f, CourtDimensions.HalfLength - 0.65f);
+                localTarget.y = 0f;
             }
             else
             {
-                target.z = Mathf.Clamp(target.z, CourtDimensions.ShortServiceLineZ + 0.35f, CourtDimensions.HalfLength - 0.25f);
+                localTarget.z = Mathf.Clamp(localTarget.z, CourtDimensions.ShortServiceLineZ + 0.35f, CourtDimensions.HalfLength - 0.25f);
+                localTarget.y = 0f;
             }
 
+            Vector3 target = CourtDimensions.CourtToWorldPoint(localTarget);
             float flightTime = shortServe ? shortServeFlightTime : longServeFlightTime;
             Vector3 velocity = shuttle.SolveLaunchVelocity(
                 startPos,
@@ -413,11 +427,12 @@ namespace BadmintonGame.Player
             ShuttlecockPhysics shuttle = gameManager.Shuttlecock;
             Vector3 shuttlePos = shuttle.transform.position;
 
-            // Aim smash directly toward mouse cursor direction inside aggressive attacking zone
-            Vector3 target = currentAimGroundPos;
-            target.x = Mathf.Clamp(target.x, -CourtDimensions.HalfSinglesWidth - 0.15f, CourtDimensions.HalfSinglesWidth + 0.15f);
-            target.z = Mathf.Clamp(target.z, 1.85f, 5.75f);
-            target.y = 0f;
+            // Aim smash directly toward mouse cursor direction inside aggressive attacking zone (court-local)
+            Vector3 localTarget = CourtDimensions.WorldToCourtPoint(currentAimGroundPos);
+            localTarget.x = Mathf.Clamp(localTarget.x, -CourtDimensions.HalfSinglesWidth - 0.15f, CourtDimensions.HalfSinglesWidth + 0.15f);
+            localTarget.z = Mathf.Clamp(localTarget.z, 1.85f, 5.75f);
+            localTarget.y = 0f;
+            Vector3 target = CourtDimensions.CourtToWorldPoint(localTarget);
 
             Vector3 velocity = shuttle.SolveLaunchVelocity(
                 shuttlePos,
@@ -452,23 +467,26 @@ namespace BadmintonGame.Player
             }
 
             Vector3 shuttlePos = shuttle.transform.position;
-            if (shuttlePos.z > 0.25f)
+            Vector3 shuttleLocal = CourtDimensions.WorldToCourtPoint(shuttlePos);
+            if (shuttleLocal.z > 0.25f)
             {
                 return false;
             }
 
-            Vector2 flatDelta = new Vector2(shuttlePos.x - transform.position.x, shuttlePos.z - transform.position.z);
+            Vector3 playerLocal = CourtDimensions.WorldToCourtPoint(transform.position);
+            Vector2 flatDelta = new Vector2(shuttleLocal.x - playerLocal.x, shuttleLocal.z - playerLocal.z);
             if (flatDelta.magnitude > hitRadiusHorizontal)
             {
                 return false;
             }
 
-            if (shuttlePos.y < hitMinHeight || shuttlePos.y > hitMaxHeight)
+            if (shuttleLocal.y < hitMinHeight || shuttleLocal.y > hitMaxHeight)
             {
                 return false;
             }
 
-            Vector3 target = currentAimGroundPos;
+            Vector3 localTarget = CourtDimensions.WorldToCourtPoint(currentAimGroundPos);
+            localTarget.y = 0f;
             ShotType shotType;
             float flightTime;
             float minNetClearance;
@@ -476,11 +494,11 @@ namespace BadmintonGame.Player
             if (dropShot)
             {
                 shotType = ShotType.Drop;
-                target.z = Mathf.Clamp(target.z, 1.15f, 2.75f);
+                localTarget.z = Mathf.Clamp(localTarget.z, 1.15f, 2.75f);
                 flightTime = dropFlightTime;
                 minNetClearance = 1.76f;
             }
-            else if (target.z >= 4.0f)
+            else if (localTarget.z >= 4.0f)
             {
                 shotType = ShotType.Clear;
                 flightTime = clearFlightTime;
@@ -493,6 +511,7 @@ namespace BadmintonGame.Player
                 minNetClearance = 1.86f;
             }
 
+            Vector3 target = CourtDimensions.CourtToWorldPoint(localTarget);
             Vector3 velocity = shuttle.SolveLaunchVelocity(
                 shuttlePos,
                 target,
